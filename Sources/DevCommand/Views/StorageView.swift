@@ -31,18 +31,19 @@ struct StorageView: View {
     }
     @State private var checkout: WorktreeStatus?
     @State private var query = ""
-    @State private var source = "All"
+    @PanelFilters private var filters
     @State private var selected = Set<String>()
     @State private var installs: [WorktreeStatus] = []
     @State private var reviewed: [ToolsService.CacheUsage] = []
     @State private var confirm = false
     @State private var automatic = false
-    @State private var resultsOnly = false
 
     private var busy: Bool { scanner.isBusy || monitor.processing }
     private var rows: [WorktreeStatus] {
-        scanner.worktrees.filter {
-            (source == "All" || $0.agent == source) && (!resultsOnly || $0.canTrim)
+        let source = filters.storageAgent
+        let resultsOnly = filters.eligibleOnly
+        return scanner.worktrees.filter {
+            (source == .all || $0.agent == source.rawValue) && (!resultsOnly || $0.canTrim)
                 && (query.isEmpty || ($0.id + " " + $0.repoName + " " + ($0.entry.branch ?? "")).localizedCaseInsensitiveContains(query))
         }.sorted { a, b in
             let left = resultsOnly ? a.dependencies.bytes : a.bytes ?? -1
@@ -273,14 +274,14 @@ struct StorageView: View {
     @ViewBuilder private var environments: some View {
         HStack {
             TextField("Search repository, branch or path", text: $query).textFieldStyle(.roundedBorder)
-            Picker("Agent", selection: $source) {
-                ForEach(["All", "Claude", "Codex", "Git"], id: \.self) { Text($0) }
+            Picker("Agent", selection: $filters.storageAgent) {
+                ForEach(StorageAgentFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().frame(width: 100)
         }
         let visible = rows
         let picked = visible.filter { selected.contains($0.id) && $0.canTrim }
         HStack {
-            Toggle("Eligible only", isOn: $resultsOnly)
+            Toggle("Eligible only", isOn: $filters.eligibleOnly)
             Spacer()
             Text("\(visible.count) results").font(.caption).foregroundStyle(.secondary)
             Button(picked.isEmpty ? "Review" : "Review " + size(picked.reduce(0) { $0 + $1.dependencies.bytes })) {

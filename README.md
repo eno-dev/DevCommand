@@ -57,10 +57,10 @@ Then look for the stacked terminal icon in your menu bar. Done.
 
 ## Updating & uninstalling
 
-- **Update** — **Settings → Check for Updates** asks GitHub for the latest release and offers it:
+- **Update** — **Settings → About → Check for Updates** asks GitHub for the latest release and offers it:
   source installs pull and rebuild in place, downloaded builds get the new dmg
   (or run `zsh scripts/update.sh`).
-- **Uninstall** — **Settings → Uninstall DevCommand** moves the app to the Trash and clears its
+- **Uninstall** — **Settings → About → Uninstall DevCommand** moves the app to the Trash and clears its
   preferences and login item (or run `zsh scripts/uninstall.sh`).
 
 ## Using it
@@ -77,8 +77,19 @@ Then look for the stacked terminal icon in your menu bar. Done.
 - **Projects** — star a project to pin it to the top; running ones sort first, then alphabetical.
   Drag favorites to reorder. The first project command offers one-time or persistent approval.
   Revoke folder trust from the project menu under **Command permissions**.
-- **Settings** — the gear icon (top right). Turn panels or tools on/off, manage your projects
-  folders, editor and terminal, and enable launch-at-login.
+- **Settings** — click the gear or press Command–comma in the menu. Drag panels and tools to reorder them,
+  or right-click a row to move it up or down. The Panels page shows each visible panel’s shortcut.
+  Blue switches are on and grey switches are off, even when the window loses focus.
+  Press ⌘F in Settings to find an option, panel or tool. Press Return to jump to the first match.
+  After reordering, **Restore Order** returns that list to its original order and keeps your switches as they are.
+  **General** lets you follow the system appearance or choose Light or Dark for DevCommand.
+  It also controls launch at login, the global shortcut and public IP lookup.
+  In **Menu bar**, choose Compact or Comfortable spacing and open to the last panel or a specific visible one.
+  **Remember filters** saves Include idle, Hide system, Agent and Eligible only. Search text and cleanup
+  selections are excluded.
+  **Workspace** manages project folders, the editor and the terminal. Export a preferences file there
+  and review it on another Mac before importing. Layout, appearance, remembered filters and supported
+  installed apps transfer. Paths, trust permissions, login, shortcuts, privacy and storage rules stay local.
 - **Quit** — the power button (top right). It's a menu-bar app, so that's how you fully close it.
 
 ## Building & contributing

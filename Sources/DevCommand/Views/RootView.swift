@@ -14,6 +14,12 @@ enum DeckSection: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     /// Panels that start hidden: turned on in Settings by whoever wants them.
     var isOptIn: Bool { self == .worktrees }
+    /// Settings and the actual menu shortcuts use the same visible, user-defined order.
+    func shortcut(in visible: [DeckSection]) -> Int? {
+        guard let index = visible.prefix(9).firstIndex(of: self) else { return nil }
+        return index + 1
+    }
+
     var icon: String {
         switch self {
         case .home: return "square.grid.2x2.fill"
@@ -31,8 +37,7 @@ enum DeckSection: String, CaseIterable, Identifiable {
 struct RootView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.openSettings) private var openSettings
-    // Start on the panel that was open last time.
-    @State private var section = Preferences.lastSection.flatMap(DeckSection.init(rawValue:)) ?? .home
+    @State private var section: DeckSection
     /// The current panel's filter text. Owned here so Esc can clear it before closing the popover.
     @State private var filter = ""
     @State private var palette = false
@@ -41,11 +46,12 @@ struct RootView: View {
     @Environment(\.controlActiveState) private var activeState
 
     init(initial: DeckSection? = nil) {
-        if let initial { _section = State(initialValue: initial) }
+        let last = Preferences.lastSection.flatMap(DeckSection.init(rawValue:))
+        _section = State(initialValue: initial ?? SettingsStore.shared.panelToOpen(last: last) ?? .home)
     }
 
     private var sections: [DeckSection] {
-        settings.orderedSections().filter { settings.sectionEnabled($0) }
+        settings.visibleSections
     }
 
     var body: some View {
@@ -65,8 +71,12 @@ struct RootView: View {
         .background(backgroundWash)
         .tint(Theme.action)
         .background(shortcuts)
-        .onAppear(perform: normalizeSection)
-        .onChange(of: activeState) { _, state in if state == .inactive { palette = false } }
+        .environment(\.displayDensity, settings.density)
+        .onAppear(perform: openMenu)
+        .onChange(of: activeState) { previous, state in
+            if state == .inactive { palette = false }
+            else if previous == .inactive { openMenu() }
+        }
         .onChange(of: settings.enabledSections) { _, _ in normalizeSection() }
         .onChange(of: section) { _, current in
             Preferences.lastSection = current.rawValue
@@ -94,13 +104,16 @@ struct RootView: View {
         else { pendingFilter = next; section = target }
     }
 
-    /// Invisible buttons that exist only to carry the keyboard shortcuts: ⌘1 to ⌘5 pick a panel
+    /// Invisible buttons that exist only to carry the keyboard shortcuts: ⌘1 to ⌘9 pick a panel
     /// (in the order shown), and Esc clears an active filter, then closes the popover.
     private var shortcuts: some View {
         Group {
-            ForEach(Array(sections.prefix(9).enumerated()), id: \.element) { index, target in
-                Button("") { navigate(target, "") }
-                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+            let visible = sections
+            ForEach(visible) { target in
+                if let number = target.shortcut(in: visible) {
+                    Button("") { navigate(target, "") }
+                        .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
+                }
             }
             Button("") {
                 if palette { palette = false } else if filter.isEmpty { MenuBarPopover.close() } else { filter = "" }
@@ -125,8 +138,8 @@ struct RootView: View {
             }
         } else {
             HStack(spacing: 3) {
-                ForEach(Array(sections.enumerated()), id: \.element) { index, item in
-                    DeckTab(item: item, selected: item == section, shortcut: index + 1) {
+                ForEach(sections) { item in
+                    DeckTab(item: item, selected: item == section, shortcut: item.shortcut(in: sections)) {
                         navigate(item, "")
                     }
                 }
@@ -184,6 +197,14 @@ struct RootView: View {
         .padding(.vertical, Theme.s10)
     }
 
+    private func openMenu() {
+        if let target = settings.openingPanel, settings.sectionEnabled(target) {
+            navigate(target, "")
+        } else {
+            normalizeSection()
+        }
+    }
+
     private func normalizeSection() {
         if !sections.contains(section) { section = sections.first ?? .home }
     }
@@ -192,7 +213,7 @@ struct RootView: View {
 private struct DeckTab: View {
     let item: DeckSection
     let selected: Bool
-    let shortcut: Int
+    let shortcut: Int?
     let action: () -> Void
     @State private var hover = false
 
@@ -210,6 +231,6 @@ private struct DeckTab: View {
         }
         .buttonStyle(.plain).onHover { hover = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help("\(item.rawValue)  ⌘\(shortcut)")
+        .help(item.rawValue + (shortcut.map { "  ⌘\($0)" } ?? ""))
     }
 }

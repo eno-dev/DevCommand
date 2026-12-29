@@ -2,258 +2,257 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case panels = "Panels", tools = "Tools", menuBar = "Menu bar", general = "General", workspace = "Workspace", about = "About"
+
+    var id: Self { self }
+
+    var icon: String {
+        switch self {
+        case .panels: return "square.grid.2x2"
+        case .tools: return "wrench.and.screwdriver"
+        case .menuBar: return "menubar.rectangle"
+        case .general: return "gearshape"
+        case .workspace: return "folder"
+        case .about: return "info.circle"
+        }
+    }
+}
+
 struct SettingsView: View {
-    @State private var tab = "Panels"
-    private let choices = [("Panels","square.grid.2x2"), ("Tools","wrench.and.screwdriver"), ("General","gearshape")]
+    static let size = CGSize(width: 728, height: 544)
+    @ObservedObject private var settings: SettingsStore
+    @State private var page: SettingsPage
+    @State private var query: String
+    @State private var target: String?
+    @FocusState private var searching: Bool
+
+    init(initial: SettingsPage = .panels, settings: SettingsStore? = nil, query: String = "") {
+        self.settings = settings ?? .shared
+        _page = State(initialValue: initial)
+        _query = State(initialValue: query)
+    }
+
+    private var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private func navigate(to page: SettingsPage, key: String? = nil) {
+        self.page = page
+        searching = false
+        target = key
+        query = ""
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 7) {
+            VStack(alignment: .leading, spacing: Theme.s4) {
+                HStack(spacing: Theme.s8) {
                     Image(nsImage: Brand.logo).resizable().interpolation(.high)
-                        .frame(width: 26, height: 26).accessibilityHidden(true)
-                    Text("DevCommand").font(.headline)
-                }.padding(.bottom, 14)
-                ForEach(choices, id: \.0) { choice in
-                    Button { tab = choice.0 } label: {
-                        Label(choice.0, systemImage: choice.1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(9).background(tab == choice.0 ? Theme.accent.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                    }.buttonStyle(.plain)
+                        .frame(width: 32, height: 32).accessibilityHidden(true)
+                    Text("DevCommand").font(.system(size: 15, weight: .semibold))
                 }
-                Spacer()
-                Text("⌘K  Command palette").font(.caption).foregroundStyle(.secondary)
-            }.padding(14).frame(width: 166).background(.thinMaterial)
+                .padding(.leading, Theme.s6).padding(.bottom, Theme.s12)
+                searchField.padding(.bottom, Theme.s10)
+                ForEach(SettingsPage.allCases) { target in
+                    if target == .menuBar {
+                        Divider().padding(.horizontal, Theme.s8).padding(.vertical, Theme.s10)
+                    }
+                    if target == .about { Spacer() }
+                    SettingsLinkRow(page: target, selected: !hasQuery && page == target) {
+                        navigate(to: target)
+                    }
+                }
+            }
+            .padding(.horizontal, Theme.s12).padding(.vertical, Theme.s20)
+            .frame(width: 184)
+            .background(.thinMaterial)
             Divider()
-            VStack(alignment: .leading, spacing: 0) {
-                Text(tab).font(.title2.weight(.semibold)).padding(18)
-                Divider()
-                switch tab {
-                case "Panels": PanelsSettings()
-                case "Tools": ToolsSettings()
-                default: GeneralSettings()
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }.frame(width: 635, height: 510).tint(Theme.action)
-    }
-}
-
-private struct PanelsSettings: View {
-    @ObservedObject private var settings = SettingsStore.shared
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(settings.orderedSections()) { section in
-                    HStack {
-                        Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
-                        Label(section.rawValue, systemImage: section.icon)
-                        Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { settings.sectionEnabled(section) },
-                            set: { settings.toggleSection(section, $0) }
-                        )).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    }
-                }
-                .onMove { settings.moveSections(from: $0, to: $1) }
-            } header: {
-                Text("Drag to reorder · toggle to show or hide")
-            }
-        }
-    }
-}
-
-private struct ToolsSettings: View {
-    @ObservedObject private var settings = SettingsStore.shared
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(settings.orderedTools()) { tool in
-                    HStack {
-                        Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
-                        Label {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(tool.title)
-                                Text(tool.subtitle).font(.caption2).foregroundStyle(.secondary)
+            Group {
+                if hasQuery {
+                    SettingsResults(results: SettingsSearch.results(query)) { navigate(to: $0.page, key: $0.key) }
+                } else {
+                    ScrollViewReader { reader in
+                        detail.environment(\.settingsTarget, target)
+                            .task(id: target) {
+                                guard let target else { return }
+                                await Task.yield()
+                                guard !Task.isCancelled else { return }
+                                reader.scrollTo(target, anchor: .center)
+                                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                                self.target = nil
                             }
-                        } icon: {
-                            Image(systemName: tool.icon)
-                        }
-                        Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { settings.toolEnabled(tool) },
-                            set: { settings.toggleTool(tool, $0) }
-                        )).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                 }
-                .onMove { settings.moveTools(from: $0, to: $1) }
-            } header: {
-                Text("Drag to reorder · toggle to show or hide")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(Theme.s20)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .tint(Theme.action)
+        .environment(\.displayDensity, settings.density)
+        .background {
+            Button("Find in Settings") { searching = true }
+                .keyboardShortcut("f").opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: Theme.s6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search", text: $query).textFieldStyle(.plain).focused($searching)
+                .accessibilityLabel("Search settings")
+                .onSubmit {
+                    if let item = SettingsSearch.results(query).first { navigate(to: item.page, key: item.key) }
+                }
+                .onExitCommand { query = ""; searching = false }
+            if query.isEmpty {
+                Text("⌘F").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            } else {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
             }
         }
+        .padding(.horizontal, Theme.s8).frame(height: 29)
+        .background(Theme.chip, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(searching ? Theme.action : Theme.hairline))
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch page {
+        case .panels: PanelPreferences(settings: settings)
+        case .tools: ToolPreferences(settings: settings)
+        case .menuBar: MenuBarSettings(settings: settings)
+        case .general: GeneralSettings(settings: settings)
+        case .workspace: WorkspaceSettings(settings: settings)
+        case .about: AboutSettings()
+        }
+    }
+}
+
+private struct SettingsLinkRow: View {
+    let page: SettingsPage
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Theme.s10) {
+                Image(systemName: page.icon).font(.system(size: 14, weight: .medium))
+                    .frame(width: 18).accessibilityHidden(true)
+                Text(page.rawValue).font(.body.weight(selected ? .semibold : .regular))
+            }
+            .foregroundStyle(selected ? Theme.accent : hovered ? Color.primary : Color.secondary)
+            .padding(.horizontal, Theme.s12).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .background(selected ? Theme.accent.opacity(0.13) : hovered ? Theme.rowHover : .clear,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 private struct GeneralSettings: View {
-    @ObservedObject private var settings = SettingsStore.shared
-    @State private var launchAtLogin = LoginItem.isEnabled
-    @State private var confirmingUninstall = false
-    @State private var update: UpdateState = .idle
-
-    private enum UpdateState: Equatable {
-        case idle, checking
-        case done(UpdateService.Outcome)
-    }
-
-    /// Read from the bundle's Info.plist so it can't drift from the actual build.
-    /// Falls back to "dev" when run via `swift run` (no bundle).
-    static var appVersion: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String
-        let build = info?["CFBundleVersion"] as? String
-        switch (short, build) {
-        case let (short?, build?): return "\(short) (\(build))"
-        case let (short?, nil): return short
-        default: return "dev"
-        }
-    }
+    @ObservedObject var settings: SettingsStore
 
     var body: some View {
-        Form {
-            Section("Startup") {
-                Toggle("Launch at login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, newValue in
-                        LoginItem.setEnabled(newValue)
-                        launchAtLogin = LoginItem.isEnabled
-                    }
-            }
-            Section("Global shortcut") {
-                LabeledContent("Open DevCommand") { ShortcutRecorder() }
-                if settings.hotKeyRejected {
-                    Text("macOS wouldn't register that shortcut. Another app may own it, so try a different one.")
-                        .font(.caption).foregroundStyle(.orange)
-                } else {
-                    Text("Opens (or closes) DevCommand from any app. Click, then press the keys you want; "
-                       + "include ⌃ or ⌥ so it can't collide with an everyday shortcut.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("Privacy") {
-                Toggle("Show public IP", isOn: $settings.showPublicIP)
-                Text("Off by default: DevCommand makes no outbound request until you ask. Leave it off "
-                   + "and reveal your IP on demand by clicking the Public chip, or turn it on to always show it.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Dev folders") {
-                ForEach(settings.devRoots, id: \.self) { root in
-                    HStack {
-                        Image(systemName: "folder").foregroundStyle(.secondary)
-                        Text((root as NSString).abbreviatingWithTildeInPath)
-                            .lineLimit(1).truncationMode(.head)
-                        Spacer()
-                        Button {
-                            settings.removeRoot(root)
-                        } label: {
-                            Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.s16) {
+                SettingsHeading(page: .general)
+                SettingsGroup {
+                    LabeledContent("Appearance") {
+                        Picker("Appearance", selection: $settings.appearance) {
+                            ForEach(AppAppearance.allCases, id: \.self) { choice in
+                                Text(choice.rawValue.capitalized).tag(choice)
+                            }
                         }
-                        .buttonStyle(.borderless)
-                        .help("Remove this folder")
-                        .disabled(settings.devRoots.count == 1)
+                        .labelsHidden().pickerStyle(.segmented).fixedSize().frame(minWidth: 204, alignment: .trailing)
+                    }
+                    .settingsAnchor("appearance")
+                    Divider()
+                    StartupToggle().settingsAnchor("launch")
+                }
+                SettingsGroup(title: "Keyboard shortcuts") {
+                    LabeledContent("Open DevCommand from any app") { ShortcutRecorder(settings: settings) }
+                    if settings.hotKeyRejected {
+                        Text("macOS couldn’t register this shortcut. Try another combination.")
+                            .font(Theme.rowSubtitle).foregroundStyle(.orange)
+                    } else {
+                        Text("Include Control (⌃) or Option (⌥). Press Esc to cancel recording.")
+                            .font(Theme.rowSubtitle).foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    LabeledContent("Command palette in the menu") { SettingsKey(keys: "⌘K") }
+                    LabeledContent("Settings in the menu") { SettingsKey(keys: "⌘,") }
+                }
+                .settingsAnchor("shortcut")
+                SettingsGroup(title: "Privacy") {
+                    SettingsSwitch(title: "Show public IP automatically", isOn: $settings.showPublicIP)
+                    Text("Uses OpenDNS, then ipify if needed. When off, click Show in the menu to look up your IP.")
+                        .font(Theme.rowSubtitle).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .settingsAnchor("privacy")
+            }
+        }
+    }
+}
+
+private struct WorkspaceSettings: View {
+    @ObservedObject var settings: SettingsStore
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.s16) {
+                SettingsHeading(page: .workspace)
+                SettingsGroup(title: "Default apps") {
+                    DefaultAppPicker(title: "Editor", symbol: "chevron.left.forwardslash.chevron.right",
+                                     fallback: "Choose…", selection: $settings.editorApp) {
+                        EditorApps.installed().map(\.name)
+                    }
+                    .settingsAnchor("editor")
+                    Divider()
+                    DefaultAppPicker(title: "Terminal", symbol: "terminal",
+                                     fallback: "Terminal", selection: $settings.terminalApp) {
+                        TerminalApps.installed().map(\.name)
+                    }
+                    .settingsAnchor("terminal")
+                }
+                SettingsGroup(title: "Development folders") {
+                    Text("DevCommand looks for projects in these folders. Removing a folder from this list leaves its files on disk.")
+                        .font(Theme.rowSubtitle).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(settings.devRoots, id: \.self) { root in
+                        Divider()
+                        HStack(spacing: Theme.s10) {
+                            Image(systemName: "folder").foregroundStyle(.secondary)
+                            Text(verbatim: (root as NSString).abbreviatingWithTildeInPath)
+                                .lineLimit(1).truncationMode(.middle).help(root)
+                            Spacer()
+                            Button { settings.removeRoot(root) } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(SubtleIconButtonStyle())
+                            .accessibilityLabel("Remove \(root) from DevCommand")
+                            .help(settings.devRoots.count == 1 ? "Keep at least one folder" : "Remove from DevCommand")
+                            .disabled(settings.devRoots.count == 1)
+                            .opacity(settings.devRoots.count == 1 ? 0.45 : 1)
+                        }
+                    }
+                    Divider()
+                    Button(action: pickFolders) {
+                        Label("Add Folder…", systemImage: "folder.badge.plus")
                     }
                 }
-                Button {
-                    pickFolders()
-                } label: {
-                    Label("Add folder…", systemImage: "folder.badge.plus")
+                .settingsAnchor("folders")
+                SettingsGroup(title: "Transfer preferences") {
+                    SettingsTransferView(settings: settings)
                 }
-            }
-            Section("Apps") {
-                LabeledContent("Editor") { EditorPicker() }
-                LabeledContent("Terminal") { TerminalPicker() }
-            }
-            Section("About") {
-                LabeledContent("Version", value: Self.appVersion)
-                if Bundle.main.bundleIdentifier != "com.eno.devcommand.preview" {
-                HStack(spacing: Theme.s8) {
-                    Button("Check for Updates…") { checkForUpdates() }
-                        .disabled(update == .checking)
-                    Spacer()
-                    updateStatus
-                }
-                Button("Uninstall DevCommand…", role: .destructive) { confirmingUninstall = true }
-                }
-                Text("Press ⌘K in the menu to find commands and projects.")
-                    .font(.caption).foregroundStyle(.secondary)
+                .settingsAnchor("transfer")
             }
         }
-        .formStyle(.grouped)
-        .onAppear { launchAtLogin = LoginItem.isEnabled }
-        .confirmationDialog("Uninstall DevCommand?", isPresented: $confirmingUninstall) {
-            Button("Move to Trash & Quit", role: .destructive) { uninstall() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Removes DevCommand.app, its preferences, and the launch-at-login item.")
-        }
-    }
-
-    /// What the last update check found, with the one action that follows from it.
-    @ViewBuilder
-    private var updateStatus: some View {
-        switch update {
-        case .idle:
-            EmptyView()
-        case .checking:
-            ProgressView().controlSize(.small)
-        case .done(.upToDate):
-            Label("You're up to date", systemImage: "checkmark.circle.fill")
-                .font(.caption).foregroundStyle(.green)
-            if sourceRepo != nil {
-                Button("Pull & Rebuild") { installUpdate() }.controlSize(.small)
-                    .help("Pull the newest source, which can be ahead of the last release, and reinstall")
-            }
-        case .done(.available(let version)):
-            Text(verbatim: "Version \(version) is available").font(.caption)
-            Button(sourceRepo != nil ? "Update Now" : "Download") { installUpdate() }.controlSize(.small)
-        case .done(.failed):
-            Text("Couldn't reach GitHub").font(.caption).foregroundStyle(.secondary)
-            Button("Open Releases Page") { NSWorkspace.shared.open(UpdateService.releasesPage) }
-                .controlSize(.small)
-        }
-    }
-
-    /// The source checkout this build was installed from, when it still exists (see `install.sh`).
-    private var sourceRepo: String? {
-        guard let repo = Preferences.sourceRepo,
-              FileManager.default.fileExists(atPath: (repo as NSString).appendingPathComponent(".git"))
-        else { return nil }
-        return repo
-    }
-
-    /// Ask GitHub for the latest release: one request, made only because the button was clicked.
-    private func checkForUpdates() {
-        update = .checking
-        Task { update = .done(await UpdateService.check()) }
-    }
-
-    /// From a source checkout: pull + reinstall in Terminal (it relaunches the new build).
-    /// Otherwise open the release page, where the new dmg is.
-    private func installUpdate() {
-        if let repo = sourceRepo {
-            Task { await Launch.inTerminal("git pull --ff-only && zsh scripts/install.sh",
-                                           cwd: repo, title: "DevCommand update") }
-        } else {
-            NSWorkspace.shared.open(UpdateService.releasesPage)
-        }
-    }
-
-    /// One-click clean removal: drop the login item, wipe prefs, move the app to the Trash, quit.
-    private func uninstall() {
-        LoginItem.setEnabled(false)
-        if let bundleID = Bundle.main.bundleIdentifier {
-            UserDefaults.standard.removePersistentDomain(forName: bundleID)
-        }
-        try? FileManager.default.trashItem(at: Bundle.main.bundleURL, resultingItemURL: nil)
-        NSApp.terminate(nil)
     }
 
     private func pickFolders() {
@@ -272,7 +271,7 @@ private struct GeneralSettings: View {
 /// Sets the global shortcut: click, then press the combination. One key press always ends the
 /// recording (Esc, or a combination without ⌃ or ⌥, just cancels), and ✕ removes the shortcut.
 private struct ShortcutRecorder: View {
-    @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject var settings: SettingsStore
     @State private var recording = false
     @State private var monitor: Any?
 
@@ -281,11 +280,14 @@ private struct ShortcutRecorder: View {
             Button(recording ? "Press shortcut…" : (settings.hotKey?.display ?? "Record Shortcut")) {
                 if recording { stop() } else { start() }
             }
+            .accessibilityLabel(recording ? "Cancel recording" : "Record global shortcut")
+            .accessibilityValue(settings.hotKey?.display ?? "Not assigned")
             if settings.hotKey != nil, !recording {
                 Button { settings.hotKey = nil } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Remove the shortcut")
                 .help("Remove the shortcut")
             }
         }
@@ -313,40 +315,46 @@ private struct ShortcutRecorder: View {
     }
 }
 
-/// A dropdown of installed editors, each shown with its real app icon.
-private struct EditorPicker: View {
-    @ObservedObject private var settings = SettingsStore.shared
-    @State private var apps: [EditorApp] = []
+/// Use the installed app name for launching and keep custom choices in the menu.
+private struct DefaultAppPicker: View {
+    let title: String
+    let symbol: String
+    let fallback: String
+    @Binding var selection: String
+    let installed: () -> [String]
+    @State private var names: [String] = []
 
     var body: some View {
-        Menu {
-            ForEach(apps) { app in
-                Button {
-                    settings.editorApp = app.name
-                } label: {
-                    Image(nsImage: EditorApps.icon(forName: app.name))
-                    Text(app.name)
+        HStack(spacing: Theme.s10) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 18)
+            Text(title)
+            Spacer()
+            Menu {
+                ForEach(names, id: \.self) { name in
+                    Button { selection = name } label: {
+                        Image(nsImage: InstalledApps.icon(forName: name))
+                        Text(verbatim: name)
+                    }
                 }
+                Divider()
+                Button("Choose…", action: choose)
+            } label: {
+                Text(verbatim: selection.isEmpty ? fallback : selection)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Divider()
-            Button("Choose…") { choose() }
-        } label: {
-            HStack(spacing: 6) {
-                Image(nsImage: EditorApps.icon(forName: settings.editorApp))
-                Text(settings.editorApp.isEmpty ? "Choose…" : settings.editorApp)
-            }
+            .frame(maxWidth: 240, alignment: .trailing)
+            .accessibilityLabel(title)
+            .accessibilityValue(selection.isEmpty ? fallback : selection)
+            .help(selection.isEmpty ? fallback : selection)
+            .onAppear(perform: reload)
         }
-        .fixedSize()
-        .onAppear(perform: reload)
     }
 
     private func reload() {
-        var found = EditorApps.installed()
-        if !settings.editorApp.isEmpty, !found.contains(where: { $0.name == settings.editorApp }) {
-            let path = EditorApps.path(forName: settings.editorApp) ?? settings.editorApp
-            found.insert(EditorApp(id: path, name: settings.editorApp), at: 0)
-        }
-        apps = found
+        var found = installed()
+        if !selection.isEmpty, !found.contains(selection) { found.insert(selection, at: 0) }
+        names = found
     }
 
     private func choose() {
@@ -355,59 +363,9 @@ private struct EditorPicker: View {
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.applicationBundle]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.prompt = "Use Editor"
+        panel.prompt = "Use \(title)"
         if panel.runModal() == .OK, let url = panel.url {
-            settings.editorApp = url.deletingPathExtension().lastPathComponent
-            reload()
-        }
-    }
-}
-
-/// A dropdown of installed terminals, each shown with its real app icon. Defaults to Terminal.
-private struct TerminalPicker: View {
-    @ObservedObject private var settings = SettingsStore.shared
-    @State private var apps: [TerminalApp] = []
-
-    var body: some View {
-        Menu {
-            ForEach(apps) { app in
-                Button {
-                    settings.terminalApp = app.name
-                } label: {
-                    Image(nsImage: TerminalApps.icon(forName: app.name))
-                    Text(app.name)
-                }
-            }
-            Divider()
-            Button("Choose…") { choose() }
-        } label: {
-            HStack(spacing: 6) {
-                Image(nsImage: TerminalApps.icon(forName: settings.terminalApp))
-                Text(settings.terminalApp.isEmpty ? "Terminal" : settings.terminalApp)
-            }
-        }
-        .fixedSize()
-        .onAppear(perform: reload)
-    }
-
-    private func reload() {
-        var found = TerminalApps.installed()
-        if !settings.terminalApp.isEmpty, !found.contains(where: { $0.name == settings.terminalApp }) {
-            let path = TerminalApps.path(forName: settings.terminalApp) ?? settings.terminalApp
-            found.insert(TerminalApp(id: path, name: settings.terminalApp), at: 0)
-        }
-        apps = found
-    }
-
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.prompt = "Use Terminal"
-        if panel.runModal() == .OK, let url = panel.url {
-            settings.terminalApp = url.deletingPathExtension().lastPathComponent
+            selection = url.deletingPathExtension().lastPathComponent
             reload()
         }
     }

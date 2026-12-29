@@ -4,8 +4,8 @@ import Foundation
 enum Preferences {
     private static let devRootKey = "devRoot"        // legacy single folder, migrated into devRoots
     private static let devRootsKey = "devRoots"
-    private static let editorKey = "editorApp"
-    private static let terminalKey = "terminalApp"
+    static let editorKey = "editorApp"
+    static let terminalKey = "terminalApp"
     private static let showPublicIPKey = "showPublicIP"
     private static let favoritesKey = "favoriteProjects"
     private static let sourceRepoKey = "sourceRepo"

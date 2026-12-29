@@ -1,12 +1,39 @@
 import SwiftUI
 
+enum AppAppearance: String, CaseIterable {
+    case system, light, dark
+
+    var nativeAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 /// Shared, persisted settings — which panels/tools are enabled, their order, plus general prefs.
 @MainActor
 final class SettingsStore: ObservableObject {
-    static let shared = SettingsStore()
+    static let shared = SettingsStore(layoutDefaults: .standard)
 
+    @Published var appearance: AppAppearance {
+        didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
+    }
+    @Published var density: DisplayDensity {
+        didSet { defaults.set(density.rawValue, forKey: Keys.density) }
+    }
+    @Published var openingPanel: DeckSection? {
+        didSet { defaults.set(openingPanel?.rawValue, forKey: Keys.openingPanel) }
+    }
+    @Published var filters: FilterPreferences {
+        didSet { filters.save(to: defaults) }
+    }
     @Published var enabledSections: Set<String> {
-        didSet { defaults.set(Array(enabledSections), forKey: Keys.sections) }
+        didSet {
+            defaults.set(Array(enabledSections), forKey: Keys.sections)
+            if let openingPanel, !sectionEnabled(openingPanel) { self.openingPanel = nil }
+        }
     }
     @Published var enabledTools: Set<String> {
         didSet { defaults.set(Array(enabledTools), forKey: Keys.tools) }
@@ -24,10 +51,10 @@ final class SettingsStore: ObservableObject {
         didSet { Preferences.favoriteProjects = favoritePaths }
     }
     @Published var editorApp: String {
-        didSet { Preferences.editorApp = editorApp }
+        didSet { defaults.set(editorApp, forKey: Preferences.editorKey) }
     }
     @Published var terminalApp: String {
-        didSet { Preferences.terminalApp = terminalApp }
+        didSet { defaults.set(terminalApp, forKey: Preferences.terminalKey) }
     }
     @Published var showPublicIP: Bool {
         didSet { Preferences.showPublicIP = showPublicIP }
@@ -42,15 +69,22 @@ final class SettingsStore: ObservableObject {
     }
     @Published private(set) var hotKeyRejected = false
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private enum Keys {
+        static let appearance = "appAppearance"
+        static let density = "displayDensity"
+        static let openingPanel = "openingPanel"
         static let sections = "enabledSections"
         static let tools = "enabledTools"
         static let sectionOrder = "sectionOrder"
         static let toolOrder = "toolOrder"
     }
 
-    private init() {
+    init(layoutDefaults: UserDefaults) {
+        defaults = layoutDefaults
+        appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
+        density = defaults.string(forKey: Keys.density).flatMap(DisplayDensity.init(rawValue:)) ?? .comfortable
+        filters = FilterPreferences(layoutDefaults: layoutDefaults)
         let allSections = DeckSection.allCases.map(\.rawValue)
         let defaultSections = DeckSection.allCases.filter { !$0.isOptIn }.map(\.rawValue)
         let allTools = DevTool.allCases.map(\.rawValue)
@@ -60,13 +94,16 @@ final class SettingsStore: ObservableObject {
         toolOrder = (defaults.array(forKey: Keys.toolOrder) as? [String]) ?? allTools
         devRoots = Preferences.devRoots
         favoritePaths = Preferences.favoriteProjects
-        editorApp = Preferences.editorApp
-        terminalApp = Preferences.terminalApp
+        editorApp = defaults.string(forKey: Preferences.editorKey) ?? "Cursor"
+        terminalApp = defaults.string(forKey: Preferences.terminalKey) ?? "Terminal"
         showPublicIP = Preferences.showPublicIP
         hotKey = Preferences.hotKey   // already registered at launch; observers don't fire in init
 
         // Panels/tools added in a later version appear enabled by default, unless they're opt-in.
         enabledSections.formUnion(defaultSections.filter { !sectionOrder.contains($0) })
+        if let name = defaults.string(forKey: Keys.openingPanel), enabledSections.contains(name) {
+            openingPanel = DeckSection(rawValue: name)
+        }
         enabledTools.formUnion(allTools.filter { !toolOrder.contains($0) })
         sectionOrder = Self.reconciled(sectionOrder, defaults: allSections)
         toolOrder = Self.reconciled(toolOrder, defaults: allTools)
@@ -95,6 +132,16 @@ final class SettingsStore: ObservableObject {
         let known = sectionOrder.compactMap { DeckSection(rawValue: $0) }
         return known + DeckSection.allCases.filter { !known.contains($0) }
     }
+    var visibleSections: [DeckSection] {
+        orderedSections().filter { sectionEnabled($0) }
+    }
+
+    func panelToOpen(last: DeckSection?) -> DeckSection? {
+        if let openingPanel, sectionEnabled(openingPanel) { return openingPanel }
+        if let last, sectionEnabled(last) { return last }
+        return visibleSections.first
+    }
+
     func orderedTools() -> [DevTool] {
         let known = toolOrder.compactMap { DevTool(rawValue: $0) }
         return known + DevTool.allCases.filter { !known.contains($0) }
@@ -109,6 +156,9 @@ final class SettingsStore: ObservableObject {
         arr.move(fromOffsets: from, toOffset: to)
         toolOrder = arr
     }
+
+    func restorePanelOrder() { sectionOrder = DeckSection.allCases.map(\.rawValue) }
+    func restoreToolOrder() { toolOrder = DevTool.allCases.map(\.rawValue) }
 
     // MARK: Enabled
 

@@ -50,11 +50,36 @@ enum Theme {
     }
 }
 
+enum DisplayDensity: String, CaseIterable {
+    case comfortable, compact
+
+    var rowPadding: CGFloat { self == .compact ? 6 : Theme.rowV }
+    var settingsRowHeight: CGFloat { self == .compact ? 44 : 54 }
+}
+
+private struct DensityKey: EnvironmentKey {
+    static let defaultValue: DisplayDensity = .comfortable
+}
+
+extension EnvironmentValues {
+    var displayDensity: DisplayDensity {
+        get { self[DensityKey.self] }
+        set { self[DensityKey.self] = newValue }
+    }
+}
+
+private struct RowInsets: ViewModifier {
+    @Environment(\.displayDensity) private var density
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, Theme.gutter).padding(.vertical, density.rowPadding)
+    }
+}
+
 extension View {
     /// Standard list-row insets: the shared horizontal gutter + comfortable vertical rhythm.
     /// Use on every panel row so they share one left edge and one height.
     func rowInsets() -> some View {
-        padding(.horizontal, Theme.gutter).padding(.vertical, Theme.rowV)
+        modifier(RowInsets())
     }
 }
 

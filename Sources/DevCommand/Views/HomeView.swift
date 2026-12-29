@@ -102,7 +102,7 @@ struct HomeView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.controlActiveState) private var state
     @State private var focus = "Projects"
-    @State private var all = false
+    @PanelFilters private var filters
     @State private var expanded: String?
     @State private var visible = Set<String>()
     let navigate: (DeckSection) -> Void
@@ -131,7 +131,7 @@ struct HomeView: View {
                     Text(focus == "Projects" ? "Project resources" : focus).font(.headline)
                     Spacer()
                     if focus == "Projects" {
-                        Toggle("Include idle", isOn: $all).controlSize(.small)
+                        Toggle("Include idle", isOn: $filters.includeIdle).controlSize(.small)
                     } else {
                         Button("All projects") { focus = "Projects" }.buttonStyle(.link)
                     }
@@ -215,7 +215,7 @@ struct HomeView: View {
             if settings.sectionEnabled(.sims) { Button("Manage simulators") { navigate(.sims) } }
         } else {
             let loads = activity.loads ?? []
-            let idle = all ? activity.projects.filter { project in !loads.contains { $0.id == project.path } }.map { ProjectLoad(id: $0.path) } : []
+            let idle = filters.includeIdle ? activity.projects.filter { project in !loads.contains { $0.id == project.path } }.map { ProjectLoad(id: $0.path) } : []
             let rows = focus == "Agents" ? loads.filter { !$0.agents.isEmpty } : loads + idle
             if activity.loads == nil { Text("Process metrics unavailable.").foregroundStyle(.secondary) }
             else if rows.isEmpty { Text(focus == "Agents" ? "No Claude or Codex processes matched to projects." : "No project processes detected. Include idle projects to measure disk use.").foregroundStyle(.secondary) }

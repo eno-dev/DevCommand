@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 @main
 enum DevCommandEntry {
@@ -23,6 +24,7 @@ struct DevCommandApp: App {
         } label: {
             Image(nsImage: Brand.menu).renderingMode(.template)
                 .accessibilityLabel("DevCommand")
+            if SettingsBuild.current.isPreview { Text("Preview") }
         }
         .menuBarExtraStyle(.window)
 
@@ -35,7 +37,13 @@ struct DevCommandApp: App {
 /// Launch-time setup that can't wait for a view: the popover's content isn't built until it is
 /// first opened, and the global shortcut has to work before that.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var appearanceObserver: AnyCancellable?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Apply to both the menu extra and Settings. nil restores live system appearance.
+        appearanceObserver = SettingsStore.shared.$appearance.sink { choice in
+            NSApp.appearance = choice.nativeAppearance
+        }
         GlobalHotKey.shared.apply(Preferences.hotKey)
         StorageMonitor.shared.schedule()
     }

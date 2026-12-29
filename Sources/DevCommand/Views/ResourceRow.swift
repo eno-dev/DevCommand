@@ -11,6 +11,7 @@ struct ResourceRow: View {
     let toggle: () -> Void
     let measure: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayDensity) private var density
     private var warning: Color { scheme == .dark ? .orange : Color(red: 0.63, green: 0.29, blue: 0.02) }
     @State private var showAll = false
     @State private var selectedGroup: String?
@@ -64,7 +65,7 @@ struct ResourceRow: View {
                         .frame(width: 86, alignment: .trailing)
                     Text(diskValue).frame(width: 82, alignment: .trailing).help(sizeNote)
                 }.font(.callout.monospacedDigit()).lineLimit(1)
-                    .padding(.vertical, 10).contentShape(Rectangle())
+                    .padding(.vertical, density == .compact ? 5 : 10).contentShape(Rectangle())
             }.buttonStyle(.plain).help(row.id)
                 .accessibilityLabel("\(location.title), \(summary), CPU \(row.cpu, specifier: "%.1f") percent, memory \(ToolsService.formatBytes(row.memory)), disk \(diskValue)")
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")

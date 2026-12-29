@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+### Added
+- Search Settings with ⌘F and jump to a matching control.
+- Choose the opening panel and Compact or Comfortable spacing in Settings → Menu bar.
+- Turn on Remember filters to keep your Home, Ports and Storage filters between visits.
+  Search text and cleanup selections are excluded.
+- Export preferences and preview an import in Workspace. App permissions, folder paths
+  and storage rules stay local.
+- Choose System, Light or Dark for DevCommand in Settings → General.
+- Restore the default order of panels or tools without changing which ones are enabled.
+
+### Changed
+- Settings switches use a blue track when on, even when the window is inactive. Launch at login
+  explains when macOS needs approval and offers a shortcut to Login Items.
+- Settings now uses the Graphite layout. The Panels page shows live shortcuts. Right-click a
+  panel or tool to move it without dragging. Find folders and default apps in Workspace,
+  and updates in About.
+
+### Fixed
+- If macOS cannot move DevCommand to Trash, the app stays open with its preferences and
+  login item intact.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added
@@ -149,7 +172,8 @@ Initial release.
 - **Settings** window — toggle panels and tools, set dev folder + editor, launch at login.
 - Amber design system, tooltips on all controls, and polling that pauses while the panel is hidden.
 
-[Unreleased]: https://github.com/eno-dev/DevCommand/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/eno-dev/DevCommand/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/eno-dev/DevCommand/releases/tag/v0.5.0
 [0.4.0]: https://github.com/eno-dev/DevCommand/releases/tag/v0.4.0
 [0.3.0]: https://github.com/eno-dev/DevCommand/releases/tag/v0.3.0
 [0.2.0]: https://github.com/eno-dev/DevCommand/releases/tag/v0.2.0

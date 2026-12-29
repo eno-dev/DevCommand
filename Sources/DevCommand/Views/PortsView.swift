@@ -5,9 +5,6 @@ import AppKit
 final class PortsViewModel: ObservableObject {
     @Published var ports: [ListeningPort] = []
     @Published var isLoading = false
-    @Published var hideSystem = Preferences.hideSystemPorts {
-        didSet { Preferences.hideSystemPorts = hideSystem }
-    }
     @Published var lanIP: String?
     @Published var banner: String?
     @Published var owners: [Int: String] = [:]   // pid -> the project folder it was started from
@@ -17,12 +14,9 @@ final class PortsViewModel: ObservableObject {
     /// process's cwd doesn't move, so each pid costs one lookup for its whole life, not one per poll.
     private var cwdByPID: [Int: String] = [:]
 
-    var visible: [ListeningPort] {
-        hideSystem ? ports.filter { !$0.isSystem && !$0.isAppHelper } : ports
-    }
-
     /// The visible ports narrowed by the filter field (blank = all of them).
-    func visible(matching filter: String) -> [ListeningPort] {
+    func visible(hideSystem: Bool, matching filter: String = "") -> [ListeningPort] {
+        let visible = hideSystem ? ports.filter { !$0.isSystem && !$0.isAppHelper } : ports
         let query = filter.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return visible }
         return visible.filter { $0.matches(query, owner: owners[$0.pid]) }
@@ -94,6 +88,7 @@ final class PortsViewModel: ObservableObject {
 
 struct PortsView: View {
     @Binding var filter: String
+    @PanelFilters private var filters
     @StateObject private var vm = PortsViewModel()
     @Environment(\.controlActiveState) private var activeState
     @State private var poller: Task<Void, Never>?
@@ -104,7 +99,7 @@ struct PortsView: View {
     }
     @State private var pendingStop: StopRequest?
 
-    private var shown: [ListeningPort] { vm.visible(matching: filter) }
+    private var shown: [ListeningPort] { vm.visible(hideSystem: filters.hideSystem, matching: filter) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -161,7 +156,7 @@ struct PortsView: View {
             Text(verbatim: countLabel)
                 .font(.caption).foregroundStyle(.secondary).fixedSize()
             FilterField(prompt: "Filter", text: $filter, focused: $filterFocused)
-            Toggle("Hide system", isOn: $vm.hideSystem)
+            Toggle("Hide system", isOn: $filters.hideSystem)
                 .toggleStyle(.checkbox).font(.caption).fixedSize()
             Button { Task { await vm.refresh() } } label: {
                 Image(systemName: "arrow.clockwise").font(.system(size: 11))
@@ -174,7 +169,7 @@ struct PortsView: View {
 
     /// "14 listening", or "3 of 14" while a filter is narrowing the list.
     private var countLabel: String {
-        let total = vm.visible.count
+        let total = vm.visible(hideSystem: filters.hideSystem).count
         return shown.count == total ? "\(total) listening" : "\(shown.count) of \(total)"
     }
 
@@ -183,7 +178,7 @@ struct PortsView: View {
         let shown = self.shown
         if vm.isLoading {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if vm.visible.isEmpty {
+        } else if vm.visible(hideSystem: filters.hideSystem).isEmpty {
             EmptyStateView(icon: "bolt.horizontal.circle", title: "No listening ports")
         } else if shown.isEmpty {
             EmptyStateView(icon: "magnifyingglass", title: "No ports match “\(filter)”")
