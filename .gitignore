@@ -8,3 +8,6 @@ DevCommand.app/
 *.dmg
 *.zip
 .env
+*.p8
+*.p12
+*.keychain-db

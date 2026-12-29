@@ -13,8 +13,16 @@ BUILD="${DEVCOMMAND_BUILD:-1}"           # build number (CFBundleVersion); relea
 [[ "$BUILD" =~ '^[0-9]+$' ]] || { echo "✗ invalid DEVCOMMAND_BUILD: $BUILD" >&2; exit 1; }
 
 echo "▶ Building ($CONFIG)…"
-swift build -c "$CONFIG"
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/DevCommand"
+build_args=(-c "$CONFIG")
+if [[ -n "${DEVCOMMAND_ARCH:-}" ]]; then
+  [[ "$DEVCOMMAND_ARCH" == arm64 ]] || { echo "✗ unsupported DEVCOMMAND_ARCH" >&2; exit 1; }
+  build_args+=(--arch "$DEVCOMMAND_ARCH")
+fi
+swift build "${build_args[@]}"
+BIN="$(swift build "${build_args[@]}" --show-bin-path)/DevCommand"
+if [[ -n "${DEVCOMMAND_ARCH:-}" ]]; then
+  lipo "$BIN" -verify_arch "$DEVCOMMAND_ARCH" || { echo "✗ wrong binary architecture" >&2; exit 1; }
+fi
 
 echo "▶ Assembling $APP ($VERSION build $BUILD)…"
 rm -rf "$APP"

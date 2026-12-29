@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -12,17 +16,26 @@ concurrency:
 jobs:
   build:
     name: Build (release)
-    runs-on: macos-latest
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Swift version
-        run: swift --version
+      - name: Test release safeguards with isolated fixtures
+        run: |
+          node --test scripts/test-release-ci.cjs
+          zsh scripts/test-setup-release-secrets.sh
+          zsh scripts/test-package.sh
 
-      - name: Build
-        run: swift build -c release
+      - name: Build for Apple Silicon
+        run: |
+          swift --version
+          swift build -c release --arch arm64
+          lipo "$(swift build -c release --arch arm64 --show-bin-path)/DevCommand" -verify_arch arm64
 
-      - name: Test
+      - name: Test natively
         run: swift test
 
       - name: Check isolated npm worktree installs
