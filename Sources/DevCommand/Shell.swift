@@ -19,7 +19,7 @@ struct ShellResult {
 /// reader queues), records termination, and resumes the awaiting call exactly once — only after
 /// the process has exited AND both pipes hit EOF, so no output is lost. Lock-protected, hence
 /// `@unchecked Sendable`, so it can be captured by the concurrent read/termination/watchdog closures.
-private final class ShellRun: @unchecked Sendable {
+final class ShellRun: @unchecked Sendable {
     private let lock = NSLock()
     private let continuation: CheckedContinuation<ShellResult, Never>
     private let outHandle: FileHandle
@@ -29,6 +29,7 @@ private final class ShellRun: @unchecked Sendable {
     private var outEOF = false
     private var errEOF = false
     private var terminated = false
+    private var timedOut = false
     private var exitCode: Int32 = -1
     private var finished = false
     private var onDeliver: (() -> Void)?   // cancels the watchdog so a finished process is freed
@@ -56,17 +57,20 @@ private final class ShellRun: @unchecked Sendable {
         lock.lock()
         guard !finished, terminated, outEOF, errEOF else { lock.unlock(); return }
         finished = true
-        let result = makeResult(code: exitCode)
+        let result = makeResult(code: timedOut ? -1 : exitCode)
         lock.unlock()
         deliver(result)
     }
 
-    /// Watchdog path: finish with whatever we have (the process was killed for overrunning).
+    /// Even a clean exit in response to termination must not validate a partial scan.
+    func markTimedOut() { lock.lock(); timedOut = true; lock.unlock() }
+
+    /// A missing EOF means the output may be incomplete even after a successful child exit.
     func forceFinish() {
         lock.lock()
         guard !finished else { lock.unlock(); return }
         finished = true
-        let result = makeResult(code: terminated ? exitCode : -1)
+        let result = makeResult(code: -1)
         lock.unlock()
         deliver(result)
     }
@@ -154,6 +158,7 @@ enum Shell {
             let watchdog = DispatchSource.makeTimerSource(queue: .global())
             watchdog.schedule(deadline: .now() + timeout)
             watchdog.setEventHandler {
+                run.markTimedOut()
                 if process.isRunning {
                     process.terminate()
                     DispatchQueue.global().asyncAfter(deadline: .now() + 3) {

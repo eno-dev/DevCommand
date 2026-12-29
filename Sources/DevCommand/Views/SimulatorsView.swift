@@ -203,10 +203,23 @@ final class SimulatorsViewModel: ObservableObject {
     /// Restart the bundler with a cleared Metro cache, in a Terminal window.
     func reloadClearCache(_ sim: Simulator) async {
         guard let project = activeProjects[sim.udid],
-              let command = ProjectService.clearCacheCommand(for: project) else { return }
+              let command = ProjectService.clearCacheCommand(for: project),
+              let approval = ProjectTrust.authorize(project.path, command: command) else { return }
         busyUDID = sim.udid
-        await Launch.inTerminal(command, cwd: project.path)
-        busyUDID = nil
+        defer { busyUDID = nil }
+        let servers = await BundlerService.active()
+        if let metro = BundlerService.metroServer(in: servers, root: project.path) {
+            guard metro.confirmStop(restarting: true) else { return }
+            let stopped = await BundlerService.stop(metro)
+            guard stopped.ok, await BundlerService.waitForExit(pid: metro.pid) else {
+                report("Couldn’t verify that Metro stopped. Check the server in Projects.")
+                return
+            }
+        } else if servers.contains(where: { $0.port == 8081 }) {
+            report("Another project may be using port 8081. Review it in Projects.")
+            return
+        }
+        await Launch.inTerminal(command, cwd: project.path, approval: approval)
     }
 }
 

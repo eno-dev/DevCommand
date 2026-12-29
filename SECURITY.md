@@ -13,9 +13,17 @@ DevCommand runs entirely on your machine. It shells out to local developer tools
 (`lsof`, `xcrun`, `npm`/`npx`, `kill`) and has no analytics, no telemetry, and no
 third-party dependencies.
 
-The **only** thing that ever leaves your machine is the optional public-IP lookup, and only
-when you explicitly ask for it. It is **off by default**, gated behind **Settings → Privacy →
-Show public IP**. Out of the box DevCommand makes **zero** outbound requests; nothing is fetched
-until you click the "Show" chip in the menu-bar strip (a one-time, on-demand lookup) or turn the
-setting on. It is never fetched on a timer. The lookup itself is a small DNS query to OpenDNS
-(via `dig`), falling back to a single plain-text "what's my IP" HTTPS service only if DNS is blocked.
+Storage scans use local Git references by default. **Check GitHub** is a per-scan opt-in
+that sends repository and branch names through GitHub CLI to check merged pull requests.
+The optional public-IP lookup uses OpenDNS with an HTTPS fallback. Tools you launch,
+including package managers, can contact external services and execute project code.
+
+Project commands require permission for the specific checkout. A trusted directory can
+change contents without changing identity. Only trust projects whose scripts and future
+changes you control. Revoke trust in **Projects → Command permissions**. The optional
+npm worktree helper has [separate approval and limitations](docs/STORAGE.md).
+
+Storage checks are limited to accessible files, local references and processes visible to
+the current account. Preflight checks cannot eliminate races with concurrent changes.
+Review paths before confirming. Manual cache and install cleanup uses Trash. Git removals
+and the separately enabled scheduled npm download purge bypass Trash.

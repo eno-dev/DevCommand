@@ -49,10 +49,59 @@ final class PortServiceTests: XCTestCase {
 
     func testDevPortsSortBeforeNonDev() {
         // 22 (ssh, non-dev) should sort after 8081 (Metro, dev) despite the lower number.
-        let output = "p1\ncsshd\nLme\nn*:22\np2\ncnode\nLme\nn*:8081"
+        let output = "p12\ncsshd\nLme\nn*:22\np2\ncnode\nLme\nn*:8081"
         let ports = PortService.parse(output)
         XCTAssertEqual(ports.first?.port, 8081)
         XCTAssertEqual(ports.last?.port, 22)
+    }
+
+    func testSkipsInvalidPIDsAndPorts() {
+        for pid in ["", "0", "-1", "1", "+2", "oops", "2147483648"] {
+            XCTAssertTrue(PortService.parse("p\(pid)\ncnode\nLme\nn*:3000").isEmpty, pid)
+        }
+        for socket in ["*:0", "*:-1", "*:65536", "*:+3000", ":8080", "[]:3000"] {
+            XCTAssertTrue(PortService.parse("p42\ncnode\nLme\nn\(socket)").isEmpty, socket)
+        }
+        let ports = PortService.parse("p2\ncnode\nLme\nn*:1\nn*:65535")
+        XCTAssertEqual(Set(ports.map(\.port)), [1, 65535])
+    }
+
+    func testProcessBoundariesClearCommandAndOwner() {
+        let output = """
+        p42
+        cnode
+        Lme
+        n*:8081
+        p43
+        n*:8082
+        p44
+        cpython
+        n*:8083
+        p45
+        Lother
+        n*:8084
+        p46
+        c
+        L
+        n*:8085
+        """
+        XCTAssertEqual(PortService.parse(output).map(\.pid), [42])
+    }
+
+    func testStopRequiresExactConfirmedListenerAndCompleteSnapshot() {
+        let confirmed = ListeningPort(port: 8081, pid: 42, command: "node", user: "me", address: "*")
+        let original = "p42\ncnode\nLme\nn*:8081"
+        func matches(_ output: String, error: String = "", code: Int32 = 0) -> Bool {
+            PortService.matches(confirmed, snapshot: ShellResult(stdout: output, stderr: error, exitCode: code))
+        }
+        XCTAssertTrue(matches(original))
+        XCTAssertFalse(matches(""))
+        XCTAssertFalse(matches(original, error: "partial result"))
+        XCTAssertFalse(matches(original, code: 1))
+        for (field, replacement) in [("p42", "p43"), ("cnode", "cbun"), ("cnode", "cnode "), ("Lme", "Lother"),
+                                     ("8081", "8082"), ("*", "127.0.0.1")] {
+            XCTAssertFalse(matches(original.replacingOccurrences(of: field, with: replacement)), field)
+        }
     }
 
     func testSystemAndHelperClassification() {

@@ -17,4 +17,4 @@ defaults write com.eno.devcommand sourceRepo "$ROOT" >/dev/null 2>&1 || true
 
 echo "▶ Launching…"
 open "/Applications/DevCommand.app"
-echo "✓ Installed. Look for the 📦 box icon in your menu bar (top-right)."
+echo "✓ Installed. Look for the stacked terminal icon in your menu bar (top-right)."

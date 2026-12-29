@@ -1,34 +1,32 @@
 #!/bin/zsh
-# Regenerate the app-icon assets from assets/icon-1024.png and commit the results.
-# Run this only when the logo changes — bundle-app.sh just copies what this produces.
-# Needs sips + iconutil (ship with macOS) and pngquant (brew install pngquant).
+# Render the same vector artwork at each native resolution, including Retina.
 set -euo pipefail
-
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
-SRC="assets/icon-1024.png"
-[[ -f "$SRC" ]] || { print "✗ missing $SRC" >&2; exit 1 }
-command -v pngquant >/dev/null || { print "✗ pngquant not found — brew install pngquant" >&2; exit 1 }
-
-# Lossy palette quantisation: huge size win on these flat/gradient logos, visually lossless.
-Q=(--quality=70-96 --speed 1 --strip --force --ext .png)
-
-print "▶ AppIcon.icns (capped at 512px — menu-bar app has no Dock icon)…"
-TMP="$(mktemp -d)"; SET="$TMP/AppIcon.iconset"; mkdir -p "$SET"
-for s in 16 32 128 256; do
-  sips -z "$s" "$s" "$SRC" --out "$SET/icon_${s}x${s}.png" >/dev/null
-  sips -z "$((s*2))" "$((s*2))" "$SRC" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
-done
-sips -z 512 512 "$SRC" --out "$SET/icon_512x512.png" >/dev/null
-pngquant "${Q[@]}" "$SET"/*.png
-iconutil -c icns "$SET" -o assets/AppIcon.icns
-rm -rf "$TMP"
-
-print "▶ Logo.png (in-app header, 128px)…"
-sips -z 128 128 "$SRC" --out assets/Logo.png >/dev/null
-pngquant "${Q[@]}" assets/Logo.png
-
-print "▶ Optimising the source $SRC (used by the README too)…"
-pngquant "${Q[@]}" "$SRC"
-
-print "✓ done:"
-ls -la assets/AppIcon.icns assets/Logo.png "$SRC" | awk '{print "  "$5" bytes  "$9}'
+cd "$(dirname "$0")/.."
+{
+cat Sources/DevCommand/Brand.swift
+cat <<'SWIFT'
+func png(_ size: Int, template: Bool = false) -> Data {
+    NSBitmapImageRep(cgImage: Brand.draw(size: size, template: template))
+        .representation(using: .png, properties: [:])!
+}
+func write(_ file: String, _ data: Data) throws {
+    try data.write(to: URL(fileURLWithPath: "assets/" + file), options: .atomic)
+}
+// Modern ICNS elements contain PNGs with a four-byte type and big-endian length.
+func chunk(_ type: String, _ payload: Data) -> Data {
+    var length = UInt32(payload.count + 8).bigEndian
+    return Data(type.utf8) + withUnsafeBytes(of: &length) { Data($0) } + payload
+}
+var icons = Data()
+for (points, standard, retina) in [(16,"icp4","ic11"), (32,"icp5","ic12"),
+    (128,"ic07","ic13"), (256,"ic08","ic14"), (512,"ic09","ic10")] {
+    icons += chunk(standard, png(points))
+    icons += chunk(retina, png(points * 2))
+}
+try write("AppIcon.icns", chunk("icns", icons))
+try write("icon-1024.png", png(1024))
+try write("Logo.png", png(128))
+try write("MenuTemplate.png", png(18, template: true))
+try write("MenuTemplate@2x.png", png(36, template: true))
+SWIFT
+} | swift -

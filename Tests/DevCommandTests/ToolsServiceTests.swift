@@ -113,9 +113,49 @@ final class ToolsServiceTests: XCTestCase {
         XCTAssertTrue(local.contains("7:13:20"), local)
     }
 
+    func testParseDiskUsageReadsKilobytesPerPath() {
+        let sizes = ToolsService.parseDiskUsage("12\t/Users/me/a\n4\t/Users/me/with space\nbogus line\n")
+        XCTAssertEqual(sizes["/Users/me/a"], 12 * 1024)
+        XCTAssertEqual(sizes["/Users/me/with space"], 4 * 1024)
+        XCTAssertEqual(sizes.count, 2)
+    }
+
+    func testMeasureDevCachesSkipsMissingAndSortsLargestFirst() async throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("devcaches-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        func fill(_ relative: String, kilobytes: Int) throws {
+            let dir = home.appendingPathComponent(relative)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(count: kilobytes * 1024).write(to: dir.appendingPathComponent("blob"))
+        }
+        try fill("Library/Caches/CocoaPods", kilobytes: 64)
+        try fill("Library/Developer/Xcode/DerivedData/ModuleCache.noindex", kilobytes: 256)
+        try fill("Library/Developer/Xcode/DerivedData/Logs", kilobytes: 120)
+
+        let usage = await StorageInventory.scan(home: home.path, busy: ["/unrelated"]).items.filter { $0.blocked == nil }
+        XCTAssertEqual(usage.map(\.name), ["Xcode module cache", "CocoaPods"])
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(usage.first).bytes, 256 * 1024)
+    }
+
+    func testDevCachesNeverIncludeLinkedOrAccountData() {
+        let paths = ToolsService.devCaches.map(\.path)
+        for kept in ["pnpm", "Preferences", "Keychains", "UserData", "CoreSimulator"] {
+            XCTAssertFalse(paths.contains { $0.contains(kept) }, "\(kept) must not be cleared")
+        }
+    }
+
     func testDescribeEpochRejectsNonNumbers() {
         for text in ["", "   ", "tomorrow", "1e9", "inf", "nan", "0x10", "12:30"] {
             XCTAssertNil(ToolsService.describeEpoch(text), "accepted \(text)")
         }
+    }
+}
+
+extension ToolsServiceTests {
+    func testGlobalMaintenanceRequiresExplicitScope() {
+        XCTAssertTrue(DevTool.watchman.isDestructive)
+        XCTAssertTrue(DevTool.killNode.isDestructive)
+        XCTAssertTrue(DevTool.killNode.subtitle.contains("all projects"))
     }
 }

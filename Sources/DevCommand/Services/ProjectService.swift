@@ -97,7 +97,9 @@ enum ProjectService {
             supportsTV = all["react-native-tvos"] != nil
             detectedFramework = detectFramework(all)
             devScript = scripts["dev"] != nil ? "dev" : (scripts["start"] != nil ? "start" : nil)
-            scriptNames = prioritizedScripts(Array(scripts.keys))
+            scriptNames = prioritizedScripts(scripts.compactMap { key, value in
+                value is String && validScriptName(key) ? key : nil
+            })
         }
 
         let kind: ProjectKind
@@ -226,6 +228,7 @@ enum ProjectService {
 
     /// Command to build+run the project on a simulator (empty for native — open Xcode instead).
     static func runCommand(for project: DevProject, udid: String?, tv: Bool) -> String {
+        if let udid, !validDeviceID(udid) { return "" }
         let pm = project.packageManager
         switch project.kind {
         case .expo:
@@ -238,7 +241,7 @@ enum ProjectService {
         case .nativeApple:
             return ""
         case .web:
-            return "\(pm.run) \(project.devScript ?? "dev")"
+            return scriptCommand(for: project, script: project.devScript ?? "dev") ?? ""
         }
     }
 
@@ -275,6 +278,9 @@ enum ProjectService {
                            udid: String?,
                            targetName: String?,
                            target: ApplePlatform) -> RunOutcome {
+        if let udid, !validDeviceID(udid) {
+            return .platformMismatch(message: "Couldn’t verify the selected device identifier.", fix: nil)
+        }
         // Only Expo uses Continuous Native Generation, so the prebuild guard applies there.
         guard project.kind == .expo else {
             return .command(runCommand(for: project, udid: udid, tv: target.isTV))
@@ -304,7 +310,7 @@ enum ProjectService {
     }
 
     /// Command to restart the Metro bundler with a cleared cache (Expo/RN only).
-    /// Frees Metro's port first so an already-running bundler doesn't block the fresh start.
+    /// Never signal arbitrary processes on the Metro port. Stop an identified server in Projects.
     static func clearCacheCommand(for project: DevProject) -> String? {
         let pm = project.packageManager
         let start: String
@@ -313,7 +319,7 @@ enum ProjectService {
         case .reactNative: start = "\(pm.exec) react-native start --reset-cache"
         case .nativeApple, .web: return nil
         }
-        return "lsof -ti tcp:8081 | xargs kill -9 2>/dev/null; \(start)"
+        return start
     }
 
     static func prebuildCommand(for project: DevProject, clean: Bool) -> String {
@@ -334,17 +340,40 @@ enum ProjectService {
         "npx pod-install"
     }
 
-    /// Run a package.json script with the project's package manager — e.g. `pnpm build`.
-    static func scriptCommand(for project: DevProject, script: String) -> String {
-        "\(project.packageManager.run) \(script)"
+    private static func validDeviceID(_ id: String) -> Bool {
+        guard let first = id.utf8.first, first != 45, id.utf8.count <= 128 else { return false }
+        return id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
     }
 
-    /// Remove the usual web/JS build + cache directories. Runs in Terminal so it's visible;
-    /// ignores anything that isn't there.
-    static func cleanCachesCommand() -> String {
-        let dirs = [".next", ".nuxt", ".astro", ".svelte-kit", ".vite", ".turbo",
-                    ".parcel-cache", ".eslintcache", "dist", "build", "node_modules/.cache"]
-        return "rm -rf " + dirs.joined(separator: " ") + " 2>/dev/null; echo '✓ cleaned build caches'"
+    private static func validScriptName(_ name: String) -> Bool {
+        guard !name.isEmpty, !name.hasPrefix("-"), name.utf8.count <= 256 else { return false }
+        return name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_.:/@-".contains($0)) }
+    }
+
+    /// Explicit run prevents a script named like a package manager verb from invoking that verb.
+    static func scriptCommand(for project: DevProject, script: String) -> String? {
+        guard validScriptName(script) else { return nil }
+        return "\(project.packageManager.rawValue) run \(script.singleQuoted)"
+    }
+
+    static let cacheNames = [".next", ".nuxt", ".astro", ".svelte-kit", ".vite", ".turbo",
+                             ".parcel-cache", ".eslintcache", "dist", "build", "node_modules/.cache"]
+
+    /// Only Git-ignored build output, never tracked files or a shared node_modules target.
+    static func cacheCandidates(root: String, busy: [String]) async -> [String] {
+        guard StorageSafety.realDirectory(root), !StoragePins.contains(root),
+              !WorktreeService.isInUse(root, cwds: busy) else { return [] }
+        var paths = [String]()
+        for name in cacheNames {
+            let path = root + "/" + name
+            let regular = name == ".eslintcache" &&
+                (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeRegular
+            guard regular || StorageSafety.realDirectory(path) else { continue }
+            let ignored = await WorktreeService.run(["check-ignore", "-q", "--", name], in: root)
+            let tracked = await WorktreeService.run(["ls-files", "--", name], in: root)
+            if ignored.ok && tracked.ok && tracked.stdout.isEmpty { paths.append(path) }
+        }
+        return paths
     }
 
     /// package.json scripts in a sensible order — common ones first, then alphabetical.

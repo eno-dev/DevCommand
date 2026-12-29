@@ -51,7 +51,7 @@ enum BundlerService {
     }
 
     /// Start a dev server in Terminal so its logs are visible and interruptible.
-    static func start(_ project: DevProject, clear: Bool) async {
+    static func startCommand(_ project: DevProject, clear: Bool) -> String? {
         let pm = project.packageManager
         let command: String
         switch project.kind {
@@ -60,16 +60,28 @@ enum BundlerService {
         case .reactNative:
             command = "\(pm.exec) react-native start" + (clear ? " --reset-cache" : "")
         case .web:
-            command = "\(pm.run) \(project.devScript ?? "dev")"
+            return ProjectService.scriptCommand(for: project, script: project.devScript ?? "dev")
         case .nativeApple:
-            return
+            return nil
         }
-        await Launch.inTerminal(command, cwd: project.path, title: project.name, key: project.path)
+        return command
     }
 
-    @discardableResult
-    static func stop(pid: Int, force: Bool = false) async -> ShellResult {
-        await PortService.kill(pid: pid, force: force)
+    static func start(_ project: DevProject, clear: Bool, approval: ProjectTrust? = nil) async {
+        guard let command = startCommand(project, clear: clear) else { return }
+        await Launch.inTerminal(command, cwd: project.path, title: project.name, key: project.path, approval: approval)
+    }
+
+    /// A cached PID alone is insufficient after a menu or prompt has been open.
+    static func stop(_ server: ActiveBundler) async -> ShellResult {
+        guard server.pid > 1, !server.cwd.isEmpty, await active().contains(server) else {
+            return ShellResult(stdout: "", stderr: "The server changed or its folder could not be verified.", exitCode: -1)
+        }
+        return await PortService.kill(pid: server.pid, force: false)
+    }
+
+    static func metroServer(in servers: [ActiveBundler], root: String) -> ActiveBundler? {
+        servers.first { $0.port == 8081 && $0.cwd == root }
     }
 
     /// Wait up to `timeout` for a process to be gone, so a restart doesn't race the old server

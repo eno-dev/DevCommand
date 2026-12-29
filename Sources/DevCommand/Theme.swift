@@ -1,12 +1,19 @@
 import SwiftUI
+import AppKit
 
 /// Central design tokens — one source of truth for the app's visual language.
 enum Theme {
-    /// Brand accent: a warm amber, used sparingly — tags, the app glyph, and interactive controls.
-    static let accent = Color(.sRGB, red: 0.95, green: 0.66, blue: 0.24, opacity: 1)
+    /// Neutral controls keep the logo and status colors distinct.
+    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.92, green: 0.94, blue: 0.96, alpha: 1)
+            : NSColor(srgbRed: 0.16, green: 0.17, blue: 0.175, alpha: 1)
+    })
 
     /// Storybook brand pink (#FF4785) — used for the Storybook port badge.
     static let storybook = Color(.sRGB, red: 1.0, green: 0.278, blue: 0.522, opacity: 1)
+
+    static let action = Color(nsColor: .systemBlue)
 
     // Surfaces
     static let rowHover = Color.primary.opacity(0.08)
@@ -100,8 +107,23 @@ struct Pill: View {
         Text(text)
             .font(.system(size: 10, weight: .semibold))
             .padding(.horizontal, 6).padding(.vertical, 1.5)
-            .background(color.opacity(0.22), in: Capsule())
+            .background(color.opacity(0.12), in: Capsule())
             .foregroundStyle(color)
+    }
+}
+
+/// A git branch name, small and quiet: beside a project's kind pill, under a worktree's name.
+struct BranchTag: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "arrow.triangle.branch").font(.system(size: 8, weight: .semibold))
+            Text(verbatim: name).font(.system(size: 10, weight: .medium))
+                .lineLimit(1).truncationMode(.middle)
+        }
+        .foregroundStyle(.secondary)
+        .help("On branch \(name)")
     }
 }
 
@@ -226,10 +248,12 @@ struct EmptyStateView<Action: View>: View {
 
     var body: some View {
         VStack(spacing: Theme.s8) {
-            Image(systemName: icon).font(.system(size: 26)).foregroundStyle(.tertiary)
-            Text(title).font(.callout).foregroundStyle(.secondary)
+            Image(systemName: icon).font(.system(size: 25)).foregroundStyle(Theme.accent)
+                .frame(width: 48, height: 48).background(Theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 13))
+            Text(title).font(.headline).foregroundStyle(.primary)
             if let subtitle {
-                Text(subtitle).font(.caption2).foregroundStyle(.tertiary)
+                Text(subtitle).font(.callout).foregroundStyle(Color.primary.opacity(0.76))
+                    .lineSpacing(2).frame(maxWidth: 330).fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.center)
             }
             action()
@@ -243,4 +267,8 @@ extension EmptyStateView where Action == EmptyView {
     init(icon: String, title: String, subtitle: String? = nil) {
         self.init(icon: icon, title: title, subtitle: subtitle) { EmptyView() }
     }
+}
+
+extension StoragePolicy.Alert {
+    var tint: Color { self == .critical ? .red : .orange }
 }

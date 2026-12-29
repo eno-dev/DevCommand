@@ -3,14 +3,37 @@ import AppKit
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    @State private var tab = "Panels"
+    private let choices = [("Panels","square.grid.2x2"), ("Tools","wrench.and.screwdriver"), ("General","gearshape")]
     var body: some View {
-        TabView {
-            PanelsSettings().tabItem { Label("Panels", systemImage: "square.grid.2x2") }
-            ToolsSettings().tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-        }
-        .frame(width: 460, height: 460)
-        .tint(Theme.accent)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    Image(nsImage: Brand.logo).resizable().interpolation(.high)
+                        .frame(width: 26, height: 26).accessibilityHidden(true)
+                    Text("DevCommand").font(.headline)
+                }.padding(.bottom, 14)
+                ForEach(choices, id: \.0) { choice in
+                    Button { tab = choice.0 } label: {
+                        Label(choice.0, systemImage: choice.1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(9).background(tab == choice.0 ? Theme.accent.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    }.buttonStyle(.plain)
+                }
+                Spacer()
+                Text("⌘K  Command palette").font(.caption).foregroundStyle(.secondary)
+            }.padding(14).frame(width: 166).background(.thinMaterial)
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(tab).font(.title2.weight(.semibold)).padding(18)
+                Divider()
+                switch tab {
+                case "Panels": PanelsSettings()
+                case "Tools": ToolsSettings()
+                default: GeneralSettings()
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }.frame(width: 635, height: 510).tint(Theme.action)
     }
 }
 
@@ -28,7 +51,7 @@ private struct PanelsSettings: View {
                         Toggle("", isOn: Binding(
                             get: { settings.sectionEnabled(section) },
                             set: { settings.toggleSection(section, $0) }
-                        )).labelsHidden()
+                        )).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                 }
                 .onMove { settings.moveSections(from: $0, to: $1) }
@@ -60,7 +83,7 @@ private struct ToolsSettings: View {
                         Toggle("", isOn: Binding(
                             get: { settings.toolEnabled(tool) },
                             set: { settings.toggleTool(tool, $0) }
-                        )).labelsHidden()
+                        )).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                 }
                 .onMove { settings.moveTools(from: $0, to: $1) }
@@ -150,6 +173,7 @@ private struct GeneralSettings: View {
             }
             Section("About") {
                 LabeledContent("Version", value: Self.appVersion)
+                if Bundle.main.bundleIdentifier != "com.eno.devcommand.preview" {
                 HStack(spacing: Theme.s8) {
                     Button("Check for Updates…") { checkForUpdates() }
                         .disabled(update == .checking)
@@ -157,7 +181,8 @@ private struct GeneralSettings: View {
                     updateStatus
                 }
                 Button("Uninstall DevCommand…", role: .destructive) { confirmingUninstall = true }
-                Text("A light, native menu-bar cockpit for React / React Native / web / backend / iOS / tvOS.")
+                }
+                Text("Press ⌘K in the menu to find commands and projects.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

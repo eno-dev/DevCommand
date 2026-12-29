@@ -123,15 +123,92 @@ enum ToolsService {
     static func runMaintenance(_ tool: DevTool) async -> ShellResult {
         switch tool {
         case .derivedData:
-            return await Shell.zsh("rm -rf ~/Library/Developer/Xcode/DerivedData/* && echo cleared")
+            return ShellResult(stdout: "", stderr: "Review individual build outputs in Storage", exitCode: -1)
         case .watchman:
             return await Shell.zsh("watchman watch-del-all")
         case .npmCache:
-            return await Shell.zsh("npm cache clean --force")
+            return ShellResult(stdout: "", stderr: "Review npm downloads in Storage", exitCode: -1)
         case .killNode:
-            return await Shell.zsh("pkill -x node; echo done")
+            return await Shell.run("/usr/bin/pkill", ["-u", String(getuid()), "-x", "node"])
         default:
             return ShellResult(stdout: "", stderr: "not a maintenance tool", exitCode: -1)
         }
+    }
+
+    // MARK: Dev caches
+
+    struct DevCache: Equatable {
+        let name: String
+        let path: String   // relative to the home folder
+    }
+
+    struct CacheUsage: Equatable {
+        let name: String
+        let path: String   // absolute
+        let bytes: Int64
+        var inode: UInt64? = nil
+        var device: dev_t? = nil
+        var blocked: String? = nil
+        var scope: String? = nil
+        var isBuild: Bool { path.contains("/DerivedData/") || name.hasPrefix("Xcode") }
+    }
+
+    /// Build output and download caches that only grow: each tool quietly rebuilds what it needs
+    /// on the next build or install. Deliberately left out: the pnpm store (projects' node_modules
+    /// link into it), Gradle/uv (slow to rebuild, small), and Playwright/Puppeteer browsers (they
+    /// need a manual reinstall). Nothing here touches Xcode accounts, which live in the Keychain.
+    static let devCaches: [DevCache] = [
+        DevCache(name: "DevCommand npm seeds", path: "Library/Caches/DevCommand/npm"),
+        DevCache(name: "Xcode module cache", path: "Library/Developer/Xcode/DerivedData/ModuleCache.noindex"),
+        DevCache(name: "CocoaPods", path: "Library/Caches/CocoaPods"),
+        DevCache(name: "npm", path: ".npm/_cacache"),
+        DevCache(name: "Homebrew downloads", path: "Library/Caches/Homebrew/downloads"),
+    ]
+
+    /// `du -sk` prints "<kilobytes>\t<path>" per line; turn that into bytes keyed by path.
+    static func parseDiskUsage(_ output: String) -> [String: Int64] {
+        var sizes: [String: Int64] = [:]
+        for line in output.split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 1)
+            guard parts.count == 2, let kilobytes = Int64(parts[0]), kilobytes >= 0, kilobytes <= Int64.max / 1024 else { continue }
+            sizes[String(parts[1])] = kilobytes * 1024
+        }
+        return sizes
+    }
+
+    /// Recheck the reviewed device, inode, footprint and parent activity. Only a
+    /// separately enabled scheduled npm purge bypasses the Trash.
+    static func clearDevCaches(_ caches: [CacheUsage], automatic: Bool = false) async -> ShellResult {
+        let before = StorageSafety.free
+        var skipped = [String]()
+        for cache in caches {
+            let path = cache.path
+            guard cache.blocked == nil, StorageSafety.allowedCache(path),
+                  !automatic || path == NSHomeDirectory() + "/.npm/_cacache",
+                  let key = DirectoryKey(path), key.node == cache.inode, key.device == cache.device,
+                  await WorktreeService.diskUsage(of: path) == cache.bytes,
+                  !WorktreeService.isInUse(cache.scope ?? path, cwds: await WorktreeService.pathsInUse()),
+                  !StoragePins.contains(path), StorageSafety.allowedCache(path), DirectoryKey(path) == key
+            else { skipped.append(cache.name); continue }
+            do {
+                if automatic {
+                    // Consent, free space or the directory may change during du or lsof.
+                    let policy = await StorageMonitor.shared.policy
+                    guard policy.permitsScheduledPurge(free: StorageSafety.free),
+                          !StoragePins.contains(path), StorageSafety.allowedCache(path), DirectoryKey(path) == key
+                    else { skipped.append(cache.name); continue }
+                    try FileManager.default.removeItem(atPath: path)
+                } else {
+                    try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+                }
+            } catch { skipped.append(cache.name) }
+        }
+        let done = caches.count - skipped.count
+        let message = automatic ? StorageSafety.change(since: before) : "Moved \(done) of \(caches.count) to Trash. Space returns after emptying Trash."
+        let errors = skipped.isEmpty ? "" : message + " Kept busy, changed or inaccessible folders: " + skipped.joined(separator: ", ")
+        return ShellResult(stdout: message, stderr: errors, exitCode: skipped.isEmpty ? 0 : 1)
+    }
+    static func formatBytes(_ bytes: Int64) -> String {
+        bytes == 0 ? "0 B" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }

@@ -24,3 +24,6 @@ jobs:
 
       - name: Test
         run: swift test
+
+      - name: Check isolated npm worktree installs
+        run: DEVCOMMAND_BINARY="$(swift build --show-bin-path)/DevCommand" node scripts/test-worktree-setup.cjs

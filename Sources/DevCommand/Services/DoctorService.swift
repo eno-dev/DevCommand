@@ -124,7 +124,7 @@ enum DoctorService {
         }
         return HealthCheck(id: "derived", title: "DerivedData", detail: size,
                            status: isLarge(size) ? .warn : .ok,
-                           fixLabel: "Clear", fixCommand: "rm -rf \(path)/* && echo cleared")
+                           fixLabel: "Review")
     }
 
     private static func devServers() async -> HealthCheck {

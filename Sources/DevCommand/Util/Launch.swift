@@ -23,8 +23,27 @@ enum Launch {
     /// permission denied) we fall back too, so the command always runs.
     /// `key` (a project path) ties the opened window to a project, so showTerminal/hideTerminal
     /// can later raise that exact window.
-    static func inTerminal(_ command: String, cwd: String, title: String? = nil, key: String? = nil) async {
-        let line = terminalCommandLine(command, cwd: cwd, title: title)
+    static func inTerminal(_ command: String, cwd: String, title: String? = nil,
+                           key: String? = nil, approval: ProjectTrust? = nil) async {
+        let folder: ProjectTrust
+        if let approval {
+            guard approval.path == cwd else { return }
+            folder = approval
+        } else {
+            guard let permission = await ProjectTrust.authorize(cwd, command: command) else { return }
+            folder = permission
+        }
+        await launch(command, folder: folder, title: title, key: key)
+    }
+
+    /// Only built-in Doctor fixes use the home directory, never project scripts.
+    static func maintenanceInTerminal(_ command: String) async {
+        guard let home = ProjectTrust(NSHomeDirectory()) else { return }
+        await launch(command, folder: home, title: nil, key: nil)
+    }
+
+    private static func launch(_ command: String, folder: ProjectTrust, title: String?, key: String?) async {
+        guard let line = terminalCommandLine(command, folder: folder, title: title) else { return }
         let customTitle = title.map { "DevCommand • \($0)" }
         switch Preferences.terminalApp {
         case "Terminal":
@@ -42,9 +61,18 @@ enum Launch {
 
     /// The one-line shell command shared by both launch paths: cd into the project, tag the window
     /// title (OSC 0, so showTerminal/hideTerminal can find it later), then run the command.
-    private static func terminalCommandLine(_ command: String, cwd: String, title: String?) -> String {
+    static func terminalCommandLine(_ command: String, folder: ProjectTrust, title: String?) -> String? {
+        guard !command.isEmpty, ProjectTrust(folder.path) == folder,
+              ![command, title ?? ""].contains(where: {
+                  $0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+              }) else { return nil }
+
+        // A terminal can start long after the click. Verify the physical folder again
+        // inside the shell and guard the whole command chain, including prebuild fixes.
         let titlePart = title.map { "printf '\\033]0;%s\\007' \(("DevCommand • " + $0).singleQuoted); " } ?? ""
-        return "cd \(cwd.singleQuoted); \(titlePart)echo \"▶ DevCommand → running in $(pwd)\"; \(command)"
+        return "cd -- \(folder.path.singleQuoted) && "
+            + "[ \"$(/usr/bin/stat -f '%d:%i' .)\" = \(folder.identity.singleQuoted) ] && "
+            + "{ \(titlePart)echo \"▶ DevCommand → running in $(pwd)\"; \(command); }"
     }
 
     /// Run `line` in a new Terminal window, give it a stable custom title, and return that
@@ -77,8 +105,7 @@ enum Launch {
     }
 
     /// Universal fallback: write the command to a throwaway executable `.command` and open it in the
-    /// chosen terminal. `-l` = login shell so version managers initialise. We strip the quarantine
-    /// flag so a downloaded build doesn't stack Gatekeeper's prompt on top of the terminal's.
+    /// chosen terminal. `-l` = login shell so version managers initialise.
     /// The script deletes itself as its first step (the shell already has it open), so these
     /// don't pile up in the temp folder.
     private static func runViaCommandFile(_ line: String) async {
@@ -87,8 +114,7 @@ enum Launch {
         let script = "#!/bin/zsh -l\nrm -f -- \"$0\"\n\(line)\n"
         do {
             try script.write(toFile: file, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file)
-            _ = await Shell.run("/usr/bin/xattr", ["-d", "com.apple.quarantine", file])
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file)
             let result = await Shell.run("/usr/bin/open", ["-a", Preferences.terminalApp, file])
             if !result.ok { _ = await Shell.run("/usr/bin/open", [file]) }
         } catch {

@@ -57,7 +57,7 @@ final class ProjectServiceTests: XCTestCase {
 
     func testRunCommandUsesPackageManager() {
         let pnpmWeb = project(kind: .web, pm: .pnpm, devScript: "dev")
-        XCTAssertEqual(ProjectService.runCommand(for: pnpmWeb, udid: nil, tv: false), "pnpm dev")
+        XCTAssertEqual(ProjectService.runCommand(for: pnpmWeb, udid: nil, tv: false), "pnpm run 'dev'")
 
         let yarnExpo = project(kind: .expo, pm: .yarn)
         XCTAssertEqual(ProjectService.runCommand(for: yarnExpo, udid: "X", tv: false),
@@ -75,7 +75,7 @@ final class ProjectServiceTests: XCTestCase {
     func testClearCacheAndPrebuildUsePackageManager() {
         let yarnExpo = project(kind: .expo, pm: .yarn)
         XCTAssertEqual(ProjectService.clearCacheCommand(for: yarnExpo),
-                       "lsof -ti tcp:8081 | xargs kill -9 2>/dev/null; yarn expo start -c")
+                       "yarn expo start -c")
         XCTAssertEqual(ProjectService.prebuildCommand(for: yarnExpo, clean: true), "yarn expo prebuild --clean")
         XCTAssertNil(ProjectService.clearCacheCommand(for: project(kind: .web, pm: .npm)))
     }
@@ -87,18 +87,49 @@ final class ProjectServiceTests: XCTestCase {
         XCTAssertEqual(ordered, ["dev", "build", "lint", "alpha", "zebra"])
     }
 
-    func testScriptCommandUsesPackageManager() {
-        XCTAssertEqual(ProjectService.scriptCommand(for: project(kind: .web, pm: .pnpm), script: "build"), "pnpm build")
-        XCTAssertEqual(ProjectService.scriptCommand(for: project(kind: .web, pm: .npm), script: "test"), "npm run test")
-        XCTAssertEqual(ProjectService.scriptCommand(for: project(kind: .web, pm: .bun), script: "lint"), "bun run lint")
+    func testRejectsInvalidScriptNamesAndOptionKeys() {
+        let web = project(kind: .web, pm: .npm)
+        for name in ["", "-debug", "start\nnext", "one;two", "a b", "x|y", "x'"] {
+            XCTAssertNil(ProjectService.scriptCommand(for: web, script: name))
+        }
+        XCTAssertEqual(ProjectService.scriptCommand(for: web, script: "test:ui"), "npm run 'test:ui'")
     }
 
-    func testCleanCachesCommandTargetsBuildDirs() {
-        let cmd = ProjectService.cleanCachesCommand()
-        XCTAssertTrue(cmd.hasPrefix("rm -rf "))
-        for dir in [".next", ".vite", ".turbo", "dist", "node_modules/.cache"] {
-            XCTAssertTrue(cmd.contains(dir), "expected \(dir) in clean command")
+    func testRefusesInvalidSimulatorIdentifiersBeforePreparingAFix() {
+        let app = project(kind: .expo, pm: .npm)
+        for id in ["", "--config", "a b", "a\nb", "a;b"] {
+            let outcome = ProjectService.runOutcome(for: app, udid: id, targetName: nil, target: .iOS)
+            guard case .platformMismatch(_, nil) = outcome else {
+                XCTFail("Expected a blocked launch for an invalid simulator identifier")
+                continue
+            }
         }
+    }
+
+    func testScriptCommandUsesPackageManager() {
+        XCTAssertEqual(ProjectService.scriptCommand(for: project(kind: .web, pm: .pnpm), script: "build"), "pnpm run 'build'")
+        XCTAssertEqual(ProjectService.scriptCommand(for: project(kind: .web, pm: .npm), script: "test"), "npm run 'test'")
+        XCTAssertEqual(ProjectService.scriptCommand(for: project(kind: .web, pm: .bun), script: "lint"), "bun run 'lint'")
+    }
+
+    func testCleanCachesCommandTargetsBuildDirs() async throws {
+        let root = "/private/tmp/" + UUID().uuidString
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: root + "/build", withIntermediateDirectories: true)
+        defer { try? fm.removeItem(atPath: root) }
+        try fm.createDirectory(atPath: root + "/dist", withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: root + "/shared/.cache", withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: root + "/node_modules", withDestinationPath: root + "/shared")
+        try Data("dist/\nbuild/\nnode_modules/\n".utf8).write(to: URL(fileURLWithPath: root + "/.gitignore"))
+        try Data("keep".utf8).write(to: URL(fileURLWithPath: root + "/dist/source"))
+        let initResult = await Shell.run(WorktreeService.git, ["init"], cwd: root)
+        XCTAssertTrue(initResult.ok)
+        let add = await Shell.run(WorktreeService.git, ["add", "-f", "dist/source"], cwd: root)
+        XCTAssertTrue(add.ok)
+        let paths = await ProjectService.cacheCandidates(root: root, busy: ["/unrelated"])
+        XCTAssertEqual(paths, [root + "/build"])
+        let busy = await ProjectService.cacheCandidates(root: root, busy: [root + "/src"])
+        XCTAssertTrue(busy.isEmpty)
     }
 
     func testMatchServersSplitsMatchedAndOrphans() {

@@ -15,11 +15,12 @@ final class DoctorViewModel: ObservableObject {
 
     func fix(_ check: HealthCheck) async {
         guard let command = check.fixCommand else { return }
-        await Launch.inTerminal(command, cwd: NSHomeDirectory())
+        await Launch.maintenanceInTerminal(command)
     }
 }
 
 struct DoctorView: View {
+    let reviewStorage: () -> Void
     @StateObject private var vm = DoctorViewModel()
     @Environment(\.controlActiveState) private var activeState
 
@@ -64,7 +65,10 @@ struct DoctorView: View {
                     ShellCard()
                     Divider()
                     ForEach(vm.checks) { check in
-                        DoctorRow(check: check) { Task { await vm.fix(check) } }
+                        DoctorRow(check: check) {
+                            if check.id == "derived" { reviewStorage() }
+                            else { Task { await vm.fix(check) } }
+                        }
                         Divider()
                     }
                 }

@@ -35,7 +35,12 @@ final class PortsViewModel: ObservableObject {
         let ip = NetworkService.primaryLocalIP()
         if ip != lanIP { lanIP = ip }
         let latest = await PortService.listening()
-        if latest != ports { ports = latest }
+        if latest != ports {
+            let unchanged = Set(Set(ports).intersection(latest).map(\.pid))
+            cwdByPID = cwdByPID.filter { unchanged.contains($0.key) }
+            owners = owners.filter { unchanged.contains($0.key) }
+            ports = latest
+        }
         if isLoading { isLoading = false }
         await resolveOwners(for: latest)
     }
@@ -55,7 +60,7 @@ final class PortsViewModel: ObservableObject {
     }
 
     func kill(_ port: ListeningPort, force: Bool) async {
-        let result = await PortService.kill(pid: port.pid, force: force)
+        let result = await PortService.stop(port, force: force)
         if !result.ok {
             report("Couldn't \(force ? "force-kill" : "stop") PID \(port.pid) (\(port.command)): \(result.briefError)")
         }
@@ -93,6 +98,11 @@ struct PortsView: View {
     @Environment(\.controlActiveState) private var activeState
     @State private var poller: Task<Void, Never>?
     @FocusState private var filterFocused: Bool
+    private struct StopRequest {
+        let listener: ListeningPort
+        let force: Bool
+    }
+    @State private var pendingStop: StopRequest?
 
     private var shown: [ListeningPort] { vm.visible(matching: filter) }
 
@@ -107,6 +117,18 @@ struct PortsView: View {
             content
         }
         .overlay(alignment: .bottom) { Toast(text: vm.copied.map { "Copied \($0)" }) }
+        .confirmationDialog(pendingStop?.force == true ? "Force quit this process?" : "Stop this process?",
+                            isPresented: Binding(get: { pendingStop != nil }, set: { if !$0 { pendingStop = nil } }),
+                            titleVisibility: .visible, presenting: pendingStop) { request in
+            Button(request.force ? "Force Quit" : "Stop Process", role: .destructive) {
+                Task { await vm.kill(request.listener, force: request.force) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            let port = request.listener
+            let impact = request.force ? "Unsaved work may be lost." : "All connections to this process will close."
+            Text(verbatim: "\(port.command) · PID \(port.pid) · \(port.user) · Port \(port.port)\n\(impact)")
+        }
         // Poll only while the panel is visible, and never overlap: each cycle awaits the
         // previous refresh before sleeping, so a slow lsof can't stack up tasks.
         .task { startPolling() }
@@ -176,7 +198,7 @@ struct PortsView: View {
                             lanIP: lanIP,
                             onCopy: { vm.copy($0) },
                             onOpen: { vm.openInBrowser($0) },
-                            onKill: { force in Task { await vm.kill(port, force: force) } }
+                            onKill: { pendingStop = StopRequest(listener: port, force: $0) }
                         )
                         Divider()
                     }

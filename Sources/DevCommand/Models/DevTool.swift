@@ -10,7 +10,7 @@ enum DevToolCategory: String, Hashable {
 enum DevTool: String, CaseIterable, Identifiable {
     case uuid, timestamp, secret        // generate
     case base64, urlEncode, jwt, sha256, json   // convert
-    case derivedData, watchman, npmCache, killNode   // maintenance
+    case derivedData, watchman, npmCache, killNode, devCaches   // maintenance
 
     var id: String { rawValue }
 
@@ -18,7 +18,7 @@ enum DevTool: String, CaseIterable, Identifiable {
         switch self {
         case .uuid, .timestamp, .secret: return .generate
         case .base64, .urlEncode, .jwt, .sha256, .json: return .convert
-        case .derivedData, .watchman, .npmCache, .killNode: return .maintain
+        case .derivedData, .watchman, .npmCache, .killNode, .devCaches: return .maintain
         }
     }
 
@@ -32,10 +32,11 @@ enum DevTool: String, CaseIterable, Identifiable {
         case .jwt: return "JWT decode"
         case .sha256: return "SHA-256"
         case .json: return "JSON format"
-        case .derivedData: return "Clear DerivedData"
+        case .derivedData: return "Review Xcode builds"
         case .watchman: return "Reset Watchman"
-        case .npmCache: return "Clean npm cache"
-        case .killNode: return "Kill all node"
+        case .npmCache: return "Review npm cache"
+        case .killNode: return "Stop all Node processes"
+        case .devCaches: return "Review dev caches"
         }
     }
 
@@ -49,10 +50,11 @@ enum DevTool: String, CaseIterable, Identifiable {
         case .jwt: return "Header + payload (no signature check)"
         case .sha256: return "Hex digest of any text"
         case .json: return "Pretty-print and validate"
-        case .derivedData: return "rm -rf ~/…/Xcode/DerivedData"
-        case .watchman: return "watchman watch-del-all"
-        case .npmCache: return "npm cache clean --force"
-        case .killNode: return "pkill -x node"
+        case .derivedData: return "Review build output · logs stay protected"
+        case .watchman: return "Removes all Watchman watches across projects."
+        case .npmCache: return "Inspect npm downloads in Storage"
+        case .killNode: return "Stops Node for all projects in your account, including agents and builds."
+        case .devCaches: return "Xcode, CocoaPods, npm, Homebrew… — shows size first"
         }
     }
 
@@ -70,10 +72,11 @@ enum DevTool: String, CaseIterable, Identifiable {
         case .watchman: return "eye.trianglebadge.exclamationmark"
         case .npmCache: return "shippingbox"
         case .killNode: return "xmark.octagon"
+        case .devCaches: return "internaldrive"
         }
     }
 
-    var isDestructive: Bool { self == .derivedData || self == .killNode }
+    var isDestructive: Bool { self == .killNode || self == .watchman }
 
     /// Converters that run both ways get an Encode / Decode switch.
     var hasDecodeMode: Bool { self == .base64 || self == .urlEncode }

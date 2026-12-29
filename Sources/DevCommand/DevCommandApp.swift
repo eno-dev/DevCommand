@@ -1,12 +1,28 @@
 import SwiftUI
 
 @main
+enum DevCommandEntry {
+    @MainActor static func main() {
+        let args = CommandLine.arguments
+        if args.count == 4, args[1] == "--clone-install" {
+            guard StorageSafety.realDirectory(args[2]), clonefile(args[2], args[3], UInt32(CLONE_NOFOLLOW)) == 0 else {
+                exit(EXIT_FAILURE)
+            }
+            exit(EXIT_SUCCESS)
+        }
+        DevCommandApp.main()
+    }
+}
+
 struct DevCommandApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra("DevCommand", systemImage: "shippingbox.fill") {
+        MenuBarExtra {
             RootView()
+        } label: {
+            Image(nsImage: Brand.menu).renderingMode(.template)
+                .accessibilityLabel("DevCommand")
         }
         .menuBarExtraStyle(.window)
 
@@ -21,5 +37,6 @@ struct DevCommandApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         GlobalHotKey.shared.apply(Preferences.hotKey)
+        StorageMonitor.shared.schedule()
     }
 }

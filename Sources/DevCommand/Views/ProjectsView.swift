@@ -1,6 +1,18 @@
 import SwiftUI
 import AppKit
 
+extension ActiveBundler {
+    @MainActor func confirmStop(restarting: Bool = false) -> Bool {
+        let confirm = NSAlert()
+        confirm.messageText = restarting ? "Restart the server on port \(port)?" : "Stop the server on port \(port)?"
+        confirm.informativeText = "\(projectName) · PID \(pid)\n\(cwd)"
+        confirm.addButton(withTitle: "Cancel")
+        confirm.addButton(withTitle: restarting ? "Restart Server" : "Stop Server")
+        NSApp.activate()
+        return confirm.runModal() == .alertSecondButtonReturn
+    }
+}
+
 @MainActor
 final class ProjectsViewModel: ObservableObject {
     @Published var projects: [DevProject] = []
@@ -101,7 +113,8 @@ final class ProjectsViewModel: ObservableObject {
     }
 
     func stopServer(_ server: ActiveBundler) async {
-        let result = await BundlerService.stop(pid: server.pid)
+        guard server.confirmStop() else { return }
+        let result = await BundlerService.stop(server)
         if !result.ok { report("Couldn't stop \(server.label) on \(server.port): \(result.briefError)") }
         await updateRunning()
     }
@@ -112,13 +125,16 @@ final class ProjectsViewModel: ObservableObject {
         guard let server = running[project.path], !restarting.contains(project.path) else { return }
         restarting.insert(project.path)
         defer { restarting.remove(project.path) }
-        let stopped = await BundlerService.stop(pid: server.pid)
+        guard let command = BundlerService.startCommand(project, clear: clear),
+              let approval = ProjectTrust.authorize(project.path, command: command) else { return }
+        guard server.confirmStop(restarting: true) else { return }
+        let stopped = await BundlerService.stop(server)
         guard stopped.ok, await BundlerService.waitForExit(pid: server.pid) else {
             report("Couldn't restart \(project.name): the server on \(server.port) didn't stop")
             await updateRunning()
             return
         }
-        await BundlerService.start(project, clear: clear)
+        await BundlerService.start(project, clear: clear, approval: approval)
         await updateRunning()
     }
 
@@ -166,12 +182,25 @@ final class ProjectsViewModel: ObservableObject {
     }
 
     func runScript(_ project: DevProject, _ script: String) async {
-        await Launch.inTerminal(ProjectService.scriptCommand(for: project, script: script),
-                                cwd: project.path, title: project.name)
+        guard project.scripts.contains(script),
+              let command = ProjectService.scriptCommand(for: project, script: script) else {
+            report("Unsupported script name. Check this project’s package.json.")
+            return
+        }
+        await Launch.inTerminal(command, cwd: project.path, title: project.name)
     }
 
-    func cleanCaches(_ project: DevProject) async {
-        await Launch.inTerminal(ProjectService.cleanCachesCommand(), cwd: project.path, title: project.name)
+    func cleanCaches(_ project: DevProject, reviewed: [String: UInt64]) async {
+        let paths = await ProjectService.cacheCandidates(root: project.path, busy: WorktreeService.pathsInUse())
+        var moved = 0
+        for path in paths {
+            guard let inode = reviewed[path], inode == StorageSafety.identity(path) else { continue }
+            do {
+                try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+                moved += 1
+            } catch { continue }
+        }
+        report("Moved \(moved) of \(reviewed.count) build caches to Trash.")
     }
 
     // MARK: Open
@@ -353,6 +382,8 @@ private struct ProjectRow: View {
     let lanIP: String?
     let isFavorite: Bool
     @State private var hovering = false
+    @State private var reviewed: [String: UInt64] = [:]
+    @State private var confirming = false
     @State private var showingQR = false
 
     private var server: ActiveBundler? { vm.running[project.path] }
@@ -387,6 +418,10 @@ private struct ProjectRow: View {
             }
             menu
         }
+        .confirmationDialog("Move ignored build output to Trash?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Move to Trash", role: .destructive) { Task { await vm.cleanCaches(project, reviewed: reviewed) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(verbatim: reviewed.keys.sorted().joined(separator: "\n")) }
         .rowInsets()
         .background(hovering ? Theme.rowHover : Color.clear)
         .contentShape(Rectangle())
@@ -491,7 +526,16 @@ private struct ProjectRow: View {
                     }
                 }
                 Button("Install (\(project.packageManager.label))") { Task { await vm.install(project) } }
-                Button("Clean build caches") { Task { await vm.cleanCaches(project) } }
+                Button("Review build caches…") {
+                    Task {
+                        let paths = await ProjectService.cacheCandidates(root: project.path, busy: WorktreeService.pathsInUse())
+                        reviewed = Dictionary(uniqueKeysWithValues: paths.compactMap { path in
+                            StorageSafety.identity(path).map { (path, $0) }
+                        })
+                        if reviewed.isEmpty { vm.banner = "No idle, verified build caches found." }
+                        else { confirming = true }
+                    }
+                }
                 Divider()
             }
             if project.hasIOS {
@@ -500,6 +544,7 @@ private struct ProjectRow: View {
             Button("Open in \(Preferences.editorApp)") { Task { await vm.openEditor(project) } }
             Button("Open in \(Preferences.terminalApp)") { Task { await vm.openTerminal(project) } }
             Button("Reveal in Finder") { Task { await vm.reveal(project) } }
+            Button("Command permissions…") { ProjectTrust.manage(project.path) }
             if let page = git?.webURL {
                 Button("Open on \(GitService.hostLabel(for: page))") { NSWorkspace.shared.open(page) }
             }
@@ -511,21 +556,6 @@ private struct ProjectRow: View {
         .popover(isPresented: $showingQR, arrowEdge: .bottom) {
             if let qrURL { QRPopover(url: qrURL, expoURL: qrExpoURL) }
         }
-    }
-}
-
-/// The project's current git branch, small and quiet beside its kind pill.
-private struct BranchTag: View {
-    let name: String
-
-    var body: some View {
-        HStack(spacing: 2) {
-            Image(systemName: "arrow.triangle.branch").font(.system(size: 8, weight: .semibold))
-            Text(verbatim: name).font(.system(size: 10, weight: .medium))
-                .lineLimit(1).truncationMode(.middle)
-        }
-        .foregroundStyle(.secondary)
-        .help("On branch \(name)")
     }
 }
 

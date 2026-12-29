@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
+### Added
+- **Home** groups CPU, memory and disk use by project. Expand a row to see the branch,
+  checkout path, CPU trend, processes and PIDs. Visible projects get cached folder sizes.
+- **Storage** measures Claude, Codex and Git worktrees, local npm installs, Xcode build
+  output and developer caches. Review the exact paths, sizes and recovery options before acting.
+- **Worktrees** checks local Git history, changes, ignored files, locks and open paths.
+  GitHub pull request checks are optional for each scan.
+- **Storage rules** include pins, worktree budgets, daily growth alerts and optional scheduled
+  scans. Automatic npm download cleanup requires separate approval and is off by default.
+- **Optional npm setup** reuses verified APFS copies in new worktrees. It requires separate
+  project approval and leaves existing installs alone.
+- **Command palette** opens with ⌘K to find projects, tools and panels.
+
+### Changed
+- Refreshed the menu bar, app icon and panels with the Graphite design.
+- Manual cache and dependency cleanup moves selected folders to Trash. Xcode logs,
+  archives, device data and session history stay protected. Git removal is a separate
+  permanent action. Reported folder sizes may include shared APFS blocks.
+
+### Security
+- Project commands require one-time or revocable folder trust. Server and port actions
+  check the selected process again before signaling it.
+- Storage checks reject incomplete measurements, changed checkout identities and
+  unverified npm installs. Local Git scans disable hooks and external filter execution.
+
 ## [0.3.0] - 2026-10-12
 
 ### Added
@@ -122,7 +149,8 @@ Initial release.
 - **Settings** window — toggle panels and tools, set dev folder + editor, launch at login.
 - Amber design system, tooltips on all controls, and polling that pauses while the panel is hidden.
 
-[Unreleased]: https://github.com/eno-dev/DevCommand/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/eno-dev/DevCommand/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/eno-dev/DevCommand/releases/tag/v0.4.0
 [0.3.0]: https://github.com/eno-dev/DevCommand/releases/tag/v0.3.0
 [0.2.0]: https://github.com/eno-dev/DevCommand/releases/tag/v0.2.0
 [0.1.0]: https://github.com/eno-dev/DevCommand/releases/tag/v0.1.0

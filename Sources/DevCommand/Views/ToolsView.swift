@@ -8,6 +8,7 @@ final class ToolsViewModel: ObservableObject {
     @Published var generated: [String: String] = [:]
     @Published var status: [String: Status] = [:]
     @Published var copiedKey: String?
+    @Published var note: [String: String] = [:]   // replaces a row's subtitle after a run
 
     func generate(_ tool: DevTool) {
         let value: String
@@ -33,6 +34,7 @@ final class ToolsViewModel: ObservableObject {
     func runMaintenance(_ tool: DevTool) async {
         status[tool.id] = .running
         let result = await ToolsService.runMaintenance(tool)
+        if !result.ok { note[tool.id] = result.briefError }
         status[tool.id] = result.ok ? .done : .failed
         let id = tool.id
         Task {
@@ -43,6 +45,9 @@ final class ToolsViewModel: ObservableObject {
 }
 
 struct ToolsView: View {
+    @Binding var filter: String
+    var reviewStorage: () -> Void
+    @FocusState private var focused: Bool
     @ObservedObject private var settings = SettingsStore.shared
     @StateObject private var vm = ToolsViewModel()
 
@@ -54,11 +59,22 @@ struct ToolsView: View {
                 SettingsLink { Text("Open Settings") }.font(.caption)
             }
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(enabled) { tool in
-                        row(for: tool)
-                        Divider()
+            let matches = enabled.filter { filter.isEmpty || ($0.title + " " + $0.subtitle + " " + $0.category.rawValue).localizedCaseInsensitiveContains(filter) }
+            VStack(spacing: 0) {
+                FilterField(prompt: "Find a tool or action", text: $filter, focused: $focused)
+                    .padding(.horizontal, Theme.gutter).padding(.vertical, 9)
+                Divider()
+                if matches.isEmpty {
+                    EmptyStateView(icon: "magnifyingglass", title: "No matching tools") { Button("Clear search") { filter = "" } }
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(matches.enumerated()), id: \.element) { index, tool in
+                                if index == 0 || matches[index - 1].category != tool.category { SectionLabel(tool.category.rawValue) }
+                                row(for: tool)
+                                Divider()
+                            }
+                        }
                     }
                 }
             }
@@ -71,7 +87,19 @@ struct ToolsView: View {
         case .uuid, .secret: GenerateRow(tool: tool, vm: vm)
         case .timestamp: TimestampRow(vm: vm)
         case .base64, .urlEncode, .jwt, .sha256, .json: ConvertRow(tool: tool, vm: vm)
-        case .derivedData, .watchman, .npmCache, .killNode: MaintenanceRow(tool: tool, vm: vm)
+        case .watchman, .killNode: MaintenanceRow(tool: tool, vm: vm)
+        case .derivedData, .npmCache, .devCaches:
+            Button(action: reviewStorage) {
+                HStack {
+                    Image(systemName: tool.icon).frame(width: 20)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tool.title).font(Theme.rowTitle)
+                        Text(tool.subtitle).font(Theme.rowSubtitle).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }.contentShape(Rectangle()).rowInsets()
+            }.buttonStyle(.plain)
         }
     }
 }
@@ -302,7 +330,7 @@ private struct MaintenanceRow: View {
                 .foregroundStyle(tool.isDestructive ? Color.red : Color.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(tool.title).font(Theme.rowTitle)
-                Text(tool.subtitle).font(Theme.rowSubtitle).foregroundStyle(.secondary).lineLimit(1)
+                Text(vm.note[tool.id] ?? tool.subtitle).font(Theme.rowSubtitle).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Theme.s8)
             statusIcon
@@ -311,11 +339,12 @@ private struct MaintenanceRow: View {
                 else { Task { await vm.runMaintenance(tool) } }
             }
             .controlSize(.small)
-            .confirmationDialog("Run “\(tool.title)”?", isPresented: $confirming) {
+            .disabled(status == .running)
+            .confirmationDialog(dialogTitle, isPresented: $confirming) {
                 Button(tool.title, role: .destructive) { Task { await vm.runMaintenance(tool) } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(tool.subtitle)
+                Text(dialogMessage)
             }
         }
         .rowInsets()
@@ -324,6 +353,9 @@ private struct MaintenanceRow: View {
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
+
+    private var dialogTitle: String { "Run “\(tool.title)”?" }
+    private var dialogMessage: String { tool.subtitle }
 
     @ViewBuilder
     private var statusIcon: some View {

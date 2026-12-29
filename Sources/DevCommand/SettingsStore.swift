@@ -52,8 +52,9 @@ final class SettingsStore: ObservableObject {
 
     private init() {
         let allSections = DeckSection.allCases.map(\.rawValue)
+        let defaultSections = DeckSection.allCases.filter { !$0.isOptIn }.map(\.rawValue)
         let allTools = DevTool.allCases.map(\.rawValue)
-        enabledSections = Set((defaults.array(forKey: Keys.sections) as? [String]) ?? allSections)
+        enabledSections = Set((defaults.array(forKey: Keys.sections) as? [String]) ?? defaultSections)
         enabledTools = Set((defaults.array(forKey: Keys.tools) as? [String]) ?? allTools)
         sectionOrder = (defaults.array(forKey: Keys.sectionOrder) as? [String]) ?? allSections
         toolOrder = (defaults.array(forKey: Keys.toolOrder) as? [String]) ?? allTools
@@ -64,8 +65,8 @@ final class SettingsStore: ObservableObject {
         showPublicIP = Preferences.showPublicIP
         hotKey = Preferences.hotKey   // already registered at launch; observers don't fire in init
 
-        // Panels/tools added in a later version appear enabled by default.
-        enabledSections.formUnion(allSections.filter { !sectionOrder.contains($0) })
+        // Panels/tools added in a later version appear enabled by default, unless they're opt-in.
+        enabledSections.formUnion(defaultSections.filter { !sectionOrder.contains($0) })
         enabledTools.formUnion(allTools.filter { !toolOrder.contains($0) })
         sectionOrder = Self.reconciled(sectionOrder, defaults: allSections)
         toolOrder = Self.reconciled(toolOrder, defaults: allTools)

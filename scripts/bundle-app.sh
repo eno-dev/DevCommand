@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 CONFIG="${1:-release}"
 APP="DevCommand.app"
-VERSION="${DEVCOMMAND_VERSION:-0.3.0}"   # marketing version (CFBundleShortVersionString)
+VERSION="${DEVCOMMAND_VERSION:-0.4.0}"   # marketing version (CFBundleShortVersionString)
 BUILD="${DEVCOMMAND_BUILD:-1}"           # build number (CFBundleVersion); release.sh sets it from git
 # Validate before substituting into the plist below, so a stray value can't break or inject the XML.
 [[ "$VERSION" =~ '^[0-9]+(\.[0-9]+){1,2}$' ]] || { echo "✗ invalid DEVCOMMAND_VERSION: $VERSION" >&2; exit 1; }
@@ -55,6 +55,10 @@ PLIST
 # Regenerate them from assets/icon-1024.png with scripts/make-icon.sh when the logo changes.
 [[ -f assets/AppIcon.icns ]] && cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 [[ -f assets/Logo.png ]]     && cp assets/Logo.png     "$APP/Contents/Resources/Logo.png"
+
+cp assets/MenuTemplate*.png "$APP/Contents/Resources/"
+cp scripts/worktree-setup.cjs "$APP/Contents/Resources/worktree-setup.cjs"
+chmod +x "$APP/Contents/Resources/worktree-setup.cjs"
 
 echo "▶ Code signing (ad-hoc)…"
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || echo "  (ad-hoc sign skipped)"
