@@ -19,7 +19,9 @@ struct ResourceRoots {
     static let shared = ActivityMonitor()
     @Published var servers: [ActiveBundler] = []
     @Published var sims: [Simulator] = []
-    @Published var loads: [ProjectLoad]?
+    @Published var loads: [ProjectLoad]? {
+        didSet { pruneDiskCache() }
+    }
     @Published var projects: [DevProject] = []
     @Published var disk: [String:FolderSize] = [:]
     @Published var measuring: String?
@@ -86,6 +88,25 @@ struct ResourceRoots {
         ResourceLocation.knownProject(path, roots: roots.matching)
     }
 
+    // Current rows (including “Include idle”) keep their sizes until remeasured.
+    // Keep a small set of fresh results across brief gaps in process detection.
+    private func pruneDiskCache() {
+        guard !disk.isEmpty else { return }
+        let current = Set(projects.map(\.path)).union((loads ?? []).map(\.id))
+        let now = Date()
+        let recentLimit = 128
+        let recent = disk.filter { !current.contains($0.key) && !$0.value.needsRefresh(at: now) }
+        var keep = current
+        if recent.count > recentLimit {
+            keep.formUnion(recent.sorted { $0.value.date > $1.value.date }.prefix(recentLimit).map(\.key))
+        } else {
+            keep.formUnion(recent.keys)
+        }
+        if !disk.keys.allSatisfy(keep.contains) {
+            disk = disk.filter { keep.contains($0.key) }
+        }
+    }
+
     // Keep expensive disk walks independent of the CPU sampling loop.
     func measure(_ path: String) async {
         guard measuring == nil, canMeasure(path), !WorktreeScanner.shared.isBusy else { return }
@@ -102,6 +123,7 @@ struct HomeView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.controlActiveState) private var state
     @State private var focus = "Projects"
+    @State private var sort = ResourceSort()
     @PanelFilters private var filters
     @State private var expanded: String?
     @State private var visible = Set<String>()
@@ -144,9 +166,10 @@ struct HomeView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(650))
                 guard !Task.isCancelled else { return }
-                if let path = visible.sorted().first(where: {
-                    activity.canMeasure($0) && (activity.disk[$0]?.needsRefresh(at: Date()) ?? true)
-                }) {
+                guard focus == "Projects" || focus == "Agents", activity.loads != nil,
+                      activity.measuring == nil, !scanner.isBusy else { continue }
+                if let path = sort.nextMeasurement(visible: visible, matching: matchingLoads.map(\.id),
+                                                   disk: activity.disk, allowed: activity.canMeasure) {
                     await activity.measure(path)
                 }
             }
@@ -196,6 +219,21 @@ struct HomeView: View {
         }.buttonStyle(.plain)
     }
 
+    private var matchingLoads: [ProjectLoad] {
+        guard let loads = activity.loads else { return [] }
+        if focus == "Agents" { return loads.filter { !$0.agents.isEmpty } }
+        guard filters.includeIdle else { return loads }
+        let active = Set(loads.map(\.id))
+        return loads + activity.projects.compactMap { active.contains($0.path) ? nil : ProjectLoad(id: $0.path) }
+    }
+
+    private var resourceRows: [ResourceTableRow] {
+        sort.ordered(matchingLoads.map { load in
+            ResourceTableRow(load: load, location: activity.locations[load.id] ?? activity.roots.location(for: load.id),
+                             disk: activity.disk[load.id])
+        })
+    }
+
     @ViewBuilder private var details: some View {
         if activity.updated == nil { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
         else if focus == "Servers" {
@@ -214,26 +252,19 @@ struct HomeView: View {
             ForEach(activity.sims) { sim in Label(sim.name, systemImage: sim.isTV ? "tv" : "iphone") }
             if settings.sectionEnabled(.sims) { Button("Manage simulators") { navigate(.sims) } }
         } else {
-            let loads = activity.loads ?? []
-            let idle = filters.includeIdle ? activity.projects.filter { project in !loads.contains { $0.id == project.path } }.map { ProjectLoad(id: $0.path) } : []
-            let rows = focus == "Agents" ? loads.filter { !$0.agents.isEmpty } : loads + idle
+            let rows = resourceRows
             if activity.loads == nil { Text("Process metrics unavailable.").foregroundStyle(.secondary) }
             else if rows.isEmpty { Text(focus == "Agents" ? "No Claude or Codex processes matched to projects." : "No project processes detected. Include idle projects to measure disk use.").foregroundStyle(.secondary) }
             if !rows.isEmpty {
-                HStack {
-                    Text("PROJECT").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("CPU").frame(width: 60, alignment: .trailing)
-                    Text("MEMORY").frame(width: 86, alignment: .trailing)
-                    Text("DISK").frame(width: 82, alignment: .trailing)
-                }.font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                ResourceSortHeader(sort: $sort)
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
                         Divider()
                         ResourceRow(
-                            row: row,
-                            location: activity.locations[row.id] ?? activity.roots.location(for: row.id),
+                            row: row.load,
+                            location: row.location,
                             history: activity.history[row.id] ?? CPUHistory(),
-                            disk: activity.disk[row.id],
+                            disk: row.disk,
                             allowed: activity.canMeasure(row.id),
                             measuring: activity.measuring,
                             expanded: expanded == row.id,
@@ -250,4 +281,48 @@ struct HomeView: View {
         }
     }
 
+}
+
+struct ResourceSortHeader: View {
+    @Binding var sort: ResourceSort
+    @State private var hovered: ResourceSort.Column?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            heading(.project)
+            heading(.cpu, width: 60)
+            heading(.memory, width: 86)
+            heading(.disk, width: 82)
+        }
+    }
+
+    private func heading(_ column: ResourceSort.Column, width: CGFloat? = nil) -> some View {
+        let selected = sort.column == column
+        let nextAscending = selected ? !sort.ascending : column == .project
+        let pointsUp = selected ? sort.ascending : nextAscending
+        let instruction = "Sort by \(column.rawValue), \(nextAscending ? "ascending" : "descending")"
+        return Button { sort.select(column) } label: {
+            HStack(spacing: 4) {
+                let title = Text(column.rawValue.uppercased()).font(.caption.weight(.semibold)).lineLimit(1)
+                if column == .project { title } else { Spacer(minLength: 0) }
+                Image(systemName: pointsUp ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(selected ? Theme.action : Color.secondary)
+                    .opacity(selected || hovered == column ? 1 : 0)
+                    .accessibilityHidden(true)
+                if column == .project { Spacer(minLength: 0) } else { title }
+            }
+            .foregroundStyle(selected || hovered == column ? Color.primary : Color.secondary)
+            .frame(width: width, height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = column } else if hovered == column { hovered = nil }
+        }
+        .help(instruction)
+        .accessibilityLabel(column.rawValue)
+        .accessibilityValue(selected ? (sort.ascending ? "Ascending" : "Descending") : "Unsorted")
+        .accessibilityHint(instruction)
+    }
 }

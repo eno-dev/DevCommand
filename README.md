@@ -67,9 +67,12 @@ Then look for the stacked terminal icon in your menu bar. Done.
 
 - **Open it** — click the menu-bar icon, or record a global shortcut in Settings to open it from
   any app. Esc closes it.
-- **Home** shows servers, agents, simulators and free space. Expand a project to see its
-  checkout, branch, CPU history, process groups and PIDs. Visible known projects get disk
-  sizes one at a time, cached for five minutes. Folder totals may overlap. 100% CPU is one core.
+- **Home** shows servers, agents, simulators and free space. Click Project, CPU, Memory or
+  Disk to sort, then click the same heading to reverse the order. Expand a project to see
+  its checkout, branch, CPU history, process groups and PIDs. DevCommand measures visible
+  folders one at a time and caches sizes for five minutes. Sorting by Disk also measures
+  matching folders below the fold. Unknown sizes stay last. Folder totals may overlap.
+  100% CPU is one core.
 - **Command palette** — press ⌘K inside the popover to search panels, tools and projects. Use ↑ and ↓ to select a result, Return to open it and Esc to go back.
 - **Switch panels** — use the tabs across the top or ⌘1 through ⌘7 in the default order (Home, Ports, Sims, Projects, Tools, Doctor, Storage). Shortcuts follow the visible order configured in Settings.
   ⌘R refreshes the panel you are on, and in Ports, Projects and Tools you can just start typing to
